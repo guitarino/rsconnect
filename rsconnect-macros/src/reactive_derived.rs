@@ -63,7 +63,7 @@ mod reactive_derived_macro_tests {
                         }
                     }
                 }
-                trait Calculation<Address: ToString> {
+                trait Calculation<Address: ToString + PartialEq> {
                     fn calculate_total_revenue_dollar(&self) -> f32;
                     fn calculate_total_cost_dollar(&self) -> f32;
                     fn calculate_profit_dollar(&self) -> f32;

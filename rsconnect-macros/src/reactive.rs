@@ -36,7 +36,7 @@ mod reactive_macro_tests {
             }
             pub mod business {
                 use super::*;
-                pub(super) struct ReactiveData<Name: AsRef<str>, Data: BusinessData> {
+                pub(super) struct ReactiveData<Name: AsRef<str> + 'static, Data: BusinessData> {
                     signal_item_price_dollar: rsconnect::Signal<f32>,
                     signal_items_sold: rsconnect::Signal<u32>,
                     signal_item_cost_dollar: rsconnect::Signal<f32>,
@@ -94,11 +94,11 @@ mod reactive_macro_tests {
                         self.signal_data.update(change)
                     }
                 }
-                pub struct Reactive<Name: AsRef<str>, Data: BusinessData> {
+                pub struct Reactive<Name: AsRef<str> + 'static, Data: BusinessData> {
                     pub(super) inner: std::rc::Rc<ReactiveData<Name, Data>>,
                 }
             }
-            impl<Name: AsRef<str>, Data: BusinessData> Clone for business::Reactive<Name, Data> {
+            impl<Name: AsRef<str> + 'static, Data: BusinessData> Clone for business::Reactive<Name, Data> {
                 fn clone(&self) -> Self {
                     Self {
                         inner: std::rc::Rc::clone(&self.inner),
