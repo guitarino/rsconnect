@@ -29,10 +29,10 @@ mod scope;
 mod signal;
 mod types;
 
-pub use computed::{Computed, computed, memo};
+pub use computed::{Computed, ComputedRef, computed, memo};
 pub use context::{has_context, has_local_context, provide_context, use_context};
 pub use effect::{
-    Effect, EffectContextGuard, count, current_effect, end_batch, effect, effect_recursive,
+    Effect, EffectContextGuard, count, current_effect, effect, effect_recursive, end_batch,
     on_cleanup, serialize, start_batch, trigger, untrack,
 };
 pub use future::{Resource, join, poll, resource, spawn};
@@ -46,15 +46,26 @@ mod tests {
 
     #[test]
     fn signal_memo_effect_roundtrip() {
-        let src = signal(1);
-        let doubled = memo(move || src.get() * 2);
+        struct Thing {
+            value: i32,
+        }
+
+        let src = signal(Thing { value: 1 });
+
+        let doubled = memo(move || src.read().value * 2);
+        let tripled = memo(move || src.read().value * 3);
+
         let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log2 = log.clone();
-        let _effect = effect(move || log2.borrow_mut().push(doubled.get()));
 
-        assert_eq!(*log.borrow(), vec![2]);
-        src.set(10);
-        assert_eq!(*log.borrow(), vec![2, 20]);
+        let _effect = effect(move || {
+            log2.borrow_mut()
+                .push(src.read().value + *doubled.read() + *tripled.read());
+        });
+
+        assert_eq!(*log.borrow(), vec![6]);
+        src.update(|src| src.value = 10);
+        assert_eq!(*log.borrow(), vec![6, 60]);
     }
 
     #[test]
@@ -69,6 +80,48 @@ mod tests {
         assert_eq!(*peeked, 2);
         src.set(5);
         assert_eq!(doubled.get(), 10);
+    }
+
+    #[test]
+    fn computed_ref_is_nameable() {
+        let src = signal(1);
+        let doubled = memo(move || src.get() * 2);
+        // The guard can be spelled in type position and bound to a local.
+        let r: ComputedRef<'_, i32> = doubled.read();
+        assert_eq!(*r, 2);
+        let p: ComputedRef<'_, i32> = doubled.peek();
+        assert_eq!(*p, 2);
+        // Multiple guards on the same computed are fine.
+        assert_eq!(*doubled.read() + *doubled.peek(), 4);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Cannot borrow signal as writable while already borrowed as readable"
+    )]
+    fn bound_read_guard_blocks_writes() {
+        let s = signal(1);
+        // The guard is bound to a local: its Drop (which releases the read
+        // borrow) runs at the END OF THE SCOPE, so the borrow is held across
+        // the set() below.
+        let _guard = s.read();
+        // set() runs borrow_write_check() -> panics while the guard lives.
+        s.set(2);
+    }
+
+    #[test]
+    fn temporary_read_guards_do_not_block_writes() {
+        let s = signal(1);
+        // Temporary guard: Drop runs at the end of this STATEMENT, so the
+        // read borrow is released before the set() below.
+        assert_eq!(*s.read(), 1);
+        s.set(2);
+        // Same for expressions like `*s.read() + *s.read()`: both temporaries
+        // drop at the end of the statement; stacked read borrows are allowed
+        // anyway (Reading(count)).
+        assert_eq!(*s.read() + *s.read(), 4);
+        s.update(|v| *v += 1);
+        assert_eq!(s.get(), 3);
     }
 
     #[test]
