@@ -13,7 +13,7 @@
 //!
 //! - [`signal::Signal`] and guards, [`signal::signal`]
 //! - [`computed::Computed`], [`computed::memo`], [`computed::computed`]
-//! - [`effect::Effect`], [`effect::effect`], batching, [`effect::untrack`], …
+//! - [`effect::Effect`], [`effect::effect`], batching, [`effect::run_action`], [`effect::untrack`], …
 //! - [`scope::Scope`], [`scope::scope`], [`scope::scoped`], …
 //! - [`future::Resource`], [`future::resource`], [`future::spawn`], …
 //! - [`provide_context`], [`use_context`], [`has_context`], [`has_local_context`]
@@ -33,7 +33,7 @@ pub use computed::{Computed, ComputedRef, computed, memo};
 pub use context::{has_context, has_local_context, provide_context, use_context};
 pub use effect::{
     Effect, EffectContextGuard, count, current_effect, effect, effect_recursive, end_batch,
-    on_cleanup, serialize, start_batch, trigger, untrack,
+    on_cleanup, run_action, serialize, start_batch, trigger, untrack,
 };
 pub use future::{Resource, join, poll, resource, spawn};
 pub use scope::{Scope, cleanup, current_scope, root_scope, scope, scoped};
@@ -122,6 +122,58 @@ mod tests {
         assert_eq!(*s.read() + *s.read(), 4);
         s.update(|v| *v += 1);
         assert_eq!(s.get(), 3);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Cannot borrow signal as readable while already borrowed as writable"
+    )]
+    fn nested_change_panics_without_batch() {
+        let price = signal(10);
+        let sold = signal(2);
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let l2 = log.clone();
+        let _e = effect(move || l2.borrow_mut().push(price.get() + sold.get()));
+        assert_eq!(*log.borrow(), vec![12]);
+
+        // Outer write on `price` holds its node in Writing state for the
+        // duration of the closure; the inner `sold.set` notifies SYNCHRONOUSLY
+        // (batch_depth == 0), the effect re-runs and reads `price` -> panic.
+        price.update(|_p| {
+            sold.set(5);
+        });
+    }
+
+    #[test]
+    fn run_action_batches_nested_changes() {
+        let price = signal(10);
+        let sold = signal(2);
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let l2 = log.clone();
+        let _e = effect(move || l2.borrow_mut().push(price.get() + sold.get()));
+        assert_eq!(*log.borrow(), vec![12]);
+
+        // Same nested change, wrapped in an action: the inner notify is
+        // deferred, both writes complete, and the effect flushes ONCE at the
+        // end of the action with a consistent state (10 + 8 = 18).
+        run_action(|| {
+            price.update(|_p| {
+                sold.set(7);
+                sold.update(|v| *v += 1);
+            });
+        });
+
+        assert_eq!(*log.borrow(), vec![12, 18]);
+    }
+
+    #[test]
+    fn run_action_returns_closure_result() {
+        let s = signal(1);
+        let out = run_action(|| {
+            s.update(|v| *v += 41);
+            s.get()
+        });
+        assert_eq!(out, 42);
     }
 
     #[test]

@@ -127,6 +127,30 @@ pub fn end_batch() {
     samara_signals::end_batch();
 }
 
+/// Run `f` inside a batch (an "action"): notifications triggered by
+/// mutations inside `f` are deferred until the action completes, so effects
+/// observe a consistent state and flush exactly once.
+///
+/// Batches are depth-counted, so nested `run_action` calls compose: only
+/// the outermost one flushes.
+///
+/// # Panics
+///
+/// If `f` panics, the batch is left open (`end_batch` never runs). This is
+/// deliberate: a panic mid-mutation already leaves the reactive graph in a
+/// dirty state (see samara's `signal_update` value swap), and the process
+/// is expected to crash rather than recover — flushing effects against a
+/// corrupted graph during unwinding would only compound the damage.
+pub fn run_action<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    start_batch();
+    let result = f();
+    end_batch();
+    result
+}
+
 /// Returns the current counts of `(nodes, links)` in the reactive system.
 pub fn count() -> (usize, usize) {
     samara_signals::count()
