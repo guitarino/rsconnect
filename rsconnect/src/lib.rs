@@ -29,7 +29,7 @@ mod scope;
 mod signal;
 mod types;
 
-pub use computed::{Computed, ComputedRef, computed, memo};
+pub use computed::{Computed, computed, memo};
 pub use context::{has_context, has_local_context, provide_context, use_context};
 pub use effect::{
     Effect, EffectContextGuard, count, current_effect, end_batch, effect, effect_recursive,
@@ -55,6 +55,20 @@ mod tests {
         assert_eq!(*log.borrow(), vec![2]);
         src.set(10);
         assert_eq!(*log.borrow(), vec![2, 20]);
+    }
+
+    #[test]
+    fn computed_guards_via_inference() {
+        let src = signal(1);
+        let doubled = memo(move || src.get() * 2);
+        // read(): tracked borrow, used purely via inference/Deref
+        let tracked = doubled.read();
+        assert_eq!(*tracked, 2);
+        // peek(): untracked borrow
+        let peeked = doubled.peek();
+        assert_eq!(*peeked, 2);
+        src.set(5);
+        assert_eq!(doubled.get(), 10);
     }
 
     #[test]

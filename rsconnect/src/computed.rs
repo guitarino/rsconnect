@@ -1,15 +1,17 @@
-//! Lazily evaluated derived values: [`Computed`] and [`ComputedRef`].
+//! Lazily evaluated derived values: [`Computed`].
 //!
 //! Wraps `samara_signals::{Computed, computed, memo}`.
 //!
 //! Note: samara does not export its `ComputedRef` guard type — it is only
-//! reachable through `Computed::read`/`peek`. samara's guards are stateless
-//! pointer factories (each deref re-reads the node's storage), so our
-//! [`ComputedRef`] holds the `Computed` itself and re-borrows on deref,
-//! which behaves identically without naming any samara type.
+//! reachable through `Computed::read`/`peek`, and its methods (including
+//! `Deref`) live on that type. We therefore return it behind an
+//! `impl Deref<Target = T>` boundary: no samara name appears in our public
+//! API, the value is fully usable via inference (exactly like samara's own
+//! ergonomics), and samara's own deref logic is reused — no unsafe needed.
+//! The trade-off, inherited from samara: computed guards cannot be named
+//! in type positions or stored in struct fields.
 
 use crate::types::Location;
-use std::marker::PhantomData;
 use std::ops::Deref;
 
 /// Derived value recomputed from its dependencies.
@@ -28,7 +30,7 @@ impl<T> Computed<T> {
 
 impl<T> Clone for Computed<T> {
     fn clone(&self) -> Self {
-        Self { inner: self.inner }
+        *self
     }
 }
 
@@ -48,32 +50,17 @@ impl<T: 'static> Computed<T> {
     }
 
     /// Track and borrow the current value.
-    pub fn read(&self) -> ComputedRef<'_, T> {
-        self.inner.track();
-        ComputedRef {
-            computed: *self,
-            _marker: PhantomData,
-        }
+    ///
+    /// The returned guard derefs to `T`; its concrete type is samara's
+    /// unexported `ComputedRef`, so it can only be used via inference.
+    pub fn read(&self) -> impl Deref<Target = T> + '_ {
+        self.inner.read()
     }
 
     /// Read the current value without subscribing to it; refreshes lazily
-    /// if dirty.
-    pub fn peek(&self) -> ComputedRef<'_, T> {
-        ComputedRef {
-            computed: *self,
-            _marker: PhantomData,
-        }
-    }
-
-    /// Pointer to the node's current value storage, refreshing it if dirty
-    /// without tracking. The pointer targets graph-owned storage; callers
-    /// must not hold it across disposal of the owning scope.
-    fn peek_ptr(&self) -> *const T {
-        // samara's guard type is not nameable outside the crate, but its
-        // value is: deref it here and hand out the underlying pointer.
-        let tmp = self.inner.peek();
-        let r: &T = &tmp;
-        r as *const T
+    /// if dirty. Same inference-only usage as [`Computed::read`].
+    pub fn peek(&self) -> impl Deref<Target = T> + '_ {
+        self.inner.peek()
     }
 }
 
@@ -111,22 +98,4 @@ where
     F: Fn(Option<T>) -> T + 'static,
 {
     Computed::from_inner(samara_signals::computed(getter))
-}
-
-/// Borrowed view of a computed's current value.
-pub struct ComputedRef<'a, T> {
-    computed: Computed<T>,
-    _marker: PhantomData<&'a T>,
-}
-
-impl<T: 'static> Deref for ComputedRef<'_, T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        // Refresh-if-dirty without tracking, then hand out a reference into
-        // the node's storage. The pointer targets storage owned by the
-        // reactive graph, which outlives this deref — the same guarantee
-        // samara's own guards rely on when they return `&*value`.
-        unsafe { &*self.computed.peek_ptr() }
-    }
 }

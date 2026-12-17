@@ -27,7 +27,7 @@ impl<T> Debug for Signal<T> {
 
 impl<T> Clone for Signal<T> {
     fn clone(&self) -> Self {
-        Self { inner: self.inner }
+        *self
     }
 }
 
