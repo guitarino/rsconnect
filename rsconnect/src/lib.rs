@@ -1,39 +1,44 @@
 //! # rsconnect
 //!
-//! Wrapper crate around [`samara_signals`], the reactive signals library from
+//! Our own reactive abstractions, backed by [`samara_signals`] from
 //! `guitarino/samara` (branch `fix/thread-safety`).
 //!
-//! This crate re-exports the full public interface of `samara-signals` so
-//! downstream code depends on `rsconnect` rather than on `samara-signals`
-//! directly. Once the thread-safety fix is merged upstream, only the
-//! dependency declaration in `Cargo.toml` needs to change.
+//! Nothing from samara is re-exported: every public type and function here
+//! is defined in this crate and delegates to samara internally. samara's
+//! types never appear in our public API, so the underlying implementation
+//! can be swapped (e.g. once the thread-safety fix is merged upstream, or
+//! replaced entirely) without touching downstream code.
 //!
-//! New abstractions built on top of the samara primitives can be added here
-//! over time.
+//! The exported surface mirrors samara's public interface one-to-one:
+//!
+//! - [`signal::Signal`] and guards, [`signal::signal`]
+//! - [`computed::Computed`], [`computed::memo`], [`computed::computed`]
+//! - [`effect::Effect`], [`effect::effect`], batching, [`effect::untrack`], …
+//! - [`scope::Scope`], [`scope::scope`], [`scope::scoped`], …
+//! - [`future::Resource`], [`future::resource`], [`future::spawn`], …
+//! - [`provide_context`], [`use_context`], [`has_context`], [`has_local_context`]
+//! - [`NodeKey`], [`LinkKey`], [`Location`]
+//!
+//! New abstractions built on top of these primitives can be added here.
 
-// Reactive state
-pub use samara_signals::{Signal, SignalReadGuard, SignalWriteGuard, signal};
+mod computed;
+mod context;
+mod effect;
+mod future;
+mod scope;
+mod signal;
+mod types;
 
-// Derived values
-pub use samara_signals::{Computed, computed, memo};
-
-// Effects, batching, and tracking control
-pub use samara_signals::{
-    Effect, EffectContextGuard, count, current_effect, effect, effect_recursive, end_batch,
+pub use computed::{Computed, ComputedRef, computed, memo};
+pub use context::{has_context, has_local_context, provide_context, use_context};
+pub use effect::{
+    Effect, EffectContextGuard, count, current_effect, end_batch, effect, effect_recursive,
     on_cleanup, serialize, start_batch, trigger, untrack,
 };
-
-// Scopes and disposal
-pub use samara_signals::{Scope, cleanup, current_scope, root_scope, scope, scoped};
-
-// Async resources and executor
-pub use samara_signals::{Resource, join, poll, resource, spawn};
-
-// Context / dependency injection
-pub use samara_signals::{has_context, has_local_context, provide_context, use_context};
-
-// Graph key types
-pub use samara_signals::{LinkKey, NodeKey};
+pub use future::{Resource, join, poll, resource, spawn};
+pub use scope::{Scope, cleanup, current_scope, root_scope, scope, scoped};
+pub use signal::{Signal, SignalReadGuard, SignalWriteGuard, signal};
+pub use types::{LinkKey, Location, NodeKey};
 
 #[cfg(test)]
 mod tests {
@@ -41,27 +46,90 @@ mod tests {
 
     #[test]
     fn signal_memo_effect_roundtrip() {
-        struct Thing {
-            val: String,
-        };
-        let src2 = signal(Thing {
-            val: "100".to_string(),
+        let src = signal(1);
+        let doubled = memo(move || src.get() * 2);
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log2 = log.clone();
+        let _effect = effect(move || log2.borrow_mut().push(doubled.get()));
+
+        assert_eq!(*log.borrow(), vec![2]);
+        src.set(10);
+        assert_eq!(*log.borrow(), vec![2, 20]);
+    }
+
+    #[test]
+    fn guards_and_writes() {
+        let s = signal(1);
+        {
+            let mut guard = s.write();
+            *guard += 1;
+        }
+        assert_eq!(s.get(), 2);
+
+        let read = s.read();
+        assert_eq!(*read, 2);
+        assert_eq!(s.get_untracked(), 2);
+
+        let flag = signal(true);
+        flag.toggle();
+        assert!(!flag.get());
+    }
+
+    #[test]
+    fn scope_disposes_children() {
+        let disposed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = disposed.clone();
+        let scope_handle = scope(|| {
+            let _inner = signal(1);
+            on_cleanup(move || flag.set(true));
         });
-        let thing = &src2.read().val;
+        assert!(!disposed.get());
+        scope_handle.dispose();
+        assert!(disposed.get());
+    }
 
-        assert_eq!(thing)
+    #[test]
+    fn context_roundtrip() {
+        scope(|| {
+            provide_context(7i32);
+            assert!(has_context::<i32>());
+            assert!(has_local_context::<i32>());
+            assert_eq!(use_context::<i32>(), Some(7));
+            scope(|| {
+                assert_eq!(use_context::<i32>(), Some(7));
+            });
+        });
+        assert_eq!(use_context::<i32>(), None);
+    }
 
-        let mut thing2 = src2.write();
-        thing2.val = "200".to_string();
+    #[test]
+    fn untrack_suspends_tracking() {
+        let src = signal(1);
+        let aux = signal(10);
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log2 = log.clone();
+        let _e = effect(move || {
+            let tracked = src.get();
+            untrack(|| log2.borrow_mut().push((tracked, aux.get())));
+        });
+        assert_eq!(*log.borrow(), vec![(1, 10)]);
+        aux.set(20); // untracked: effect must NOT re-run
+        assert_eq!(*log.borrow(), vec![(1, 10)]);
+        src.set(2);
+        assert_eq!(*log.borrow(), vec![(1, 10), (2, 20)]);
+    }
 
-        // let src = signal(1);
-        // let doubled = memo(move || src.get() * 2);
-        // let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        // let log2 = log.clone();
-        // let _effect = effect(move || log2.borrow_mut().push(doubled.get()));
-
-        // assert_eq!(*log.borrow(), vec![2]);
-        // src.set(10);
-        // assert_eq!(*log.borrow(), vec![2, 20]);
+    #[test]
+    fn resource_refetches() {
+        let user_id = signal(1);
+        let r = resource(move || {
+            let id = user_id.get();
+            async move { format!("user{id}") }
+        });
+        futures::executor::block_on(join());
+        assert_eq!(r.value.get(), Some(String::from("user1")));
+        user_id.set(2);
+        futures::executor::block_on(join());
+        assert_eq!(r.value.get(), Some(String::from("user2")));
     }
 }

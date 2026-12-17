@@ -1,0 +1,139 @@
+//! Effects, batching, tracking control, and system introspection.
+//!
+//! Wraps `samara_signals::{Effect, EffectContextGuard, count, effect,
+//! end_batch, on_cleanup, effect_recursive, serialize, start_batch, trigger,
+//! untrack, current_effect}`.
+
+use crate::types::{Location, NodeKey};
+use std::marker::PhantomData;
+
+/// A reactive side effect: re-runs whenever its dependencies change.
+/// Disposing the owning scope (or [`Effect::dispose`]) removes it.
+#[derive(Clone, Copy)]
+pub struct Effect {
+    inner: samara_signals::Effect,
+}
+
+impl Effect {
+    pub(crate) fn from_inner(inner: samara_signals::Effect) -> Self {
+        Self { inner }
+    }
+}
+
+impl std::fmt::Debug for Effect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.inner, f)
+    }
+}
+
+impl Effect {
+    pub fn new<F: FnMut() + 'static>(effect: F, caller: Location) -> Self {
+        Self::from_inner(samara_signals::Effect::new(effect, caller))
+    }
+
+    /// Like [`Effect::new`], but the effect re-runs until the graph settles
+    /// when its body writes a signal it depends on (cascade to fixpoint)
+    /// instead of deferring the invalidation.
+    pub fn new_cascade<F: FnMut() + 'static>(effect: F, caller: Location) -> Self {
+        Self::from_inner(samara_signals::Effect::new_cascade(effect, caller))
+    }
+
+    pub fn dispose(&self) {
+        self.inner.dispose();
+    }
+
+    /// The raw node key identifying this effect.
+    pub fn key(&self) -> NodeKey {
+        NodeKey::from_inner(self.inner.key())
+    }
+
+    /// Enters this effect's tracking context, returning a guard that
+    /// restores the previous context on drop. While the guard is alive,
+    /// signal reads subscribe to this effect and reactive values are scoped
+    /// to it.
+    pub fn enter_context(&self) -> EffectContextGuard {
+        EffectContextGuard {
+            _inner: self.inner.enter_context(),
+            _marker: PhantomData,
+        }
+    }
+}
+
+/// Restores the reactive tracking context when dropped.
+///
+/// Created by [`Effect::enter_context`].
+pub struct EffectContextGuard {
+    // Held only for its `Drop` impl: dropping the samara guard restores the
+    // previous tracking context. Never read otherwise.
+    _inner: samara_signals::EffectContextGuard,
+    _marker: PhantomData<*const ()>,
+}
+
+/// Create an effect that re-runs on dependency changes.
+#[track_caller]
+pub fn effect<F: FnMut() + 'static>(effect: F) -> Effect {
+    Effect::from_inner(samara_signals::effect(effect))
+}
+
+/// Create an effect whose self-writes cascade: when its body writes a
+/// signal it depends on, it re-runs until the graph settles.
+#[track_caller]
+pub fn effect_recursive<F: FnMut() + 'static>(effect: F) -> Effect {
+    Effect::from_inner(samara_signals::effect_recursive(effect))
+}
+
+/// Run `f` immediately as a tracked reactive operation.
+#[track_caller]
+pub fn trigger<F: Fn() + 'static>(f: F) {
+    samara_signals::trigger(f);
+}
+
+/// Run `f` without dependency tracking: signal reads inside `f` do not
+/// subscribe the current effect or scope. The current scope is preserved,
+/// so reactive values created inside `f` are still owned by the enclosing
+/// scope; only tracking is suspended.
+pub fn untrack<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    samara_signals::untrack(f)
+}
+
+/// Returns the effect that is currently tracking signal reads, if any.
+///
+/// Inside an effect body this is that effect. Inside a plain scope it is
+/// the scope node. Outside any reactive context it is `None`.
+pub fn current_effect() -> Option<Effect> {
+    samara_signals::current_effect().map(Effect::from_inner)
+}
+
+/// Register a cleanup callback to be called when the current scope is
+/// destroyed. Callbacks run in LIFO order.
+///
+/// # Panics
+///
+/// Panics if called outside of any reactive scope (effect or scope).
+pub fn on_cleanup<F: FnOnce() + 'static>(f: F) {
+    samara_signals::on_cleanup(f);
+}
+
+/// Begin a batch: notifications are deferred until [`end_batch`].
+pub fn start_batch() {
+    samara_signals::start_batch();
+}
+
+/// End the current batch, flushing deferred notifications.
+pub fn end_batch() {
+    samara_signals::end_batch();
+}
+
+/// Returns the current counts of `(nodes, links)` in the reactive system.
+pub fn count() -> (usize, usize) {
+    samara_signals::count()
+}
+
+/// Serialize the reactive graph to a JSON string (debug builds include
+/// node kinds and creation locations).
+pub fn serialize() -> String {
+    samara_signals::serialize()
+}
