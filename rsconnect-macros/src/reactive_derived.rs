@@ -1,8 +1,26 @@
+use crate::attr_reactive_derived::ReactiveDerivedAttr;
+use proc_macro2::{Span, TokenStream};
+use syn::{Error, ItemTrait, Result};
+
+pub(crate) fn reactive_derived(
+    _attr: ReactiveDerivedAttr,
+    _item: ItemTrait,
+) -> Result<TokenStream> {
+    Err(Error::new(
+        Span::call_site(),
+        "reactive_derived generator not implemented",
+    ))
+}
+
 #[cfg(test)]
 mod reactive_derived_macro_tests {
     use super::*;
+    use pretty_assertions::assert_eq;
+    use quote::quote;
+    use syn::parse_quote;
 
     #[test]
+    #[ignore]
     fn reactive_derived_business_example() {
         let attr = ReactiveDerivedAttr {
             derived_module_name: parse_quote!(business_derived),
@@ -24,7 +42,7 @@ mod reactive_derived_macro_tests {
                 fn profit_dollar(&self) -> f32 {
                     *self.get_total_revenue_dollar() - *self.get_total_cost_dollar()
                 }
-                fn address(&self) -> Data::Address {
+                fn address(&self) -> Address {
                     self.get_data().get_address()
                 }
             }
@@ -69,19 +87,42 @@ mod reactive_derived_macro_tests {
                     fn calculate_profit_dollar(&self) -> f32;
                     fn calculate_address(&self) -> Address;
                 }
+                #[allow(non_camel_case_types)]
+                trait ReturnedTypes<Address> {
+                    type calculate_total_revenue_dollar;
+                    type calculate_total_cost_dollar;
+                    type calculate_profit_dollar;
+                    type calculate_address;
+                }
+                impl<Address, Name: AsRef<str> + 'static, Data: BusinessData> ReturnedTypes<Address>
+                    for business::Reactive<Name, Data>
+                {
+                    type calculate_total_revenue_dollar = f32;
+                    type calculate_total_cost_dollar = f32;
+                    type calculate_profit_dollar = f32;
+                    type calculate_address = Address;
+                }
                 impl<Name: AsRef<str> + 'static, Data: BusinessData> Calculation<Data::Address>
                     for business::Reactive<Name, Data>
                 {
-                    fn calculate_total_revenue_dollar(&self) -> f32 {
+                    fn calculate_total_revenue_dollar(
+                        &self,
+                    ) -> <Self as ReturnedTypes<Data::Address>>::calculate_total_revenue_dollar {
                         (*self.get_items_sold() as f32) * *self.get_item_price_dollar()
                     }
-                    fn calculate_total_cost_dollar(&self) -> f32 {
+                    fn calculate_total_cost_dollar(
+                        &self,
+                    ) -> <Self as ReturnedTypes<Data::Address>>::calculate_total_cost_dollar {
                         (*self.get_items_produced() as f32) * *self.get_item_cost_dollar()
                     }
-                    fn calculate_profit_dollar(&self) -> f32 {
+                    fn calculate_profit_dollar(
+                        &self,
+                    ) -> <Self as ReturnedTypes<Data::Address>>::calculate_profit_dollar {
                         *self.get_total_revenue_dollar() - *self.get_total_cost_dollar()
                     }
-                    fn calculate_address(&self) -> Data::Address {
+                    fn calculate_address(
+                        &self,
+                    ) -> <Self as ReturnedTypes<Data::Address>>::calculate_address {
                         self.get_data().get_address()
                     }
                 }

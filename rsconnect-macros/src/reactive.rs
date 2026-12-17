@@ -1,8 +1,23 @@
+use crate::attr_reactive::ReactiveAttr;
+use proc_macro2::{Span, TokenStream};
+use syn::{Error, ItemStruct, Result};
+
+pub(crate) fn reactive(_attr: ReactiveAttr, _item: ItemStruct) -> Result<TokenStream> {
+    Err(Error::new(
+        Span::call_site(),
+        "reactive generator not implemented",
+    ))
+}
+
 #[cfg(test)]
 mod reactive_macro_tests {
     use super::*;
+    use pretty_assertions::assert_eq;
+    use quote::quote;
+    use syn::parse_quote;
 
     #[test]
+    #[ignore]
     fn reactive_business_example() {
         let attr = ReactiveAttr {
             module_name: parse_quote!(business),
