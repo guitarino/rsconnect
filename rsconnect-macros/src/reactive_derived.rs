@@ -19,6 +19,22 @@ mod reactive_derived_macro_tests {
     use quote::quote;
     use syn::parse_quote;
 
+    // Compare canonical AST renderings, not raw token-stream strings:
+    // proc-macro2's Display tightens adjacent punctuation only when lexed
+    // adjacently, so a source-lexed `>>` and an AST-re-emitted `> >` render
+    // differently for identical streams (even inside Group tokens). Parsing
+    // both sides into syn items removes that artifact and validates the
+    // output parses as Rust.
+    fn canonical_items(source: &str) -> Vec<String> {
+        use quote::ToTokens;
+        syn::parse_file(source)
+            .expect("output is not valid Rust")
+            .items
+            .into_iter()
+            .map(|item| item.to_token_stream().to_string())
+            .collect()
+    }
+
     #[test]
     #[ignore]
     fn reactive_derived_business_example() {
@@ -146,6 +162,6 @@ mod reactive_derived_macro_tests {
         }
         .to_string();
 
-        assert_eq!(result, expected);
+        assert_eq!(canonical_items(&result), canonical_items(&expected));
     }
 }

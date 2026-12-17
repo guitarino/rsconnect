@@ -1,12 +1,147 @@
 use crate::attr_reactive::ReactiveAttr;
-use proc_macro2::{Span, TokenStream};
-use syn::{Error, ItemStruct, Result};
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::{
+    Error, Field, FieldValue, ImplItemFn, ItemStruct, Result, parse_quote, spanned::Spanned,
+};
 
-pub(crate) fn reactive(_attr: ReactiveAttr, _item: ItemStruct) -> Result<TokenStream> {
-    Err(Error::new(
-        Span::call_site(),
-        "reactive generator not implemented",
-    ))
+pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<TokenStream> {
+    let struct_name = &item_struct.ident;
+    let visibility = &item_struct.vis;
+    let module_name = &attr.module_name;
+    let struct_generics = &item_struct.generics;
+    let struct_attributes = &item_struct.attrs;
+    let (_, passed_generics, where_clause) = item_struct.generics.split_for_impl();
+
+    let mut signal_fields: Vec<Field> = vec![];
+    let mut init_signal_fields: Vec<FieldValue> = vec![];
+    let mut reactive_data_get_methods: Vec<ImplItemFn> = vec![];
+    let mut reactive_data_change_methods: Vec<ImplItemFn> = vec![];
+    let mut wrapper_get_methods: Vec<ImplItemFn> = vec![];
+    let mut wrapper_change_methods: Vec<ImplItemFn> = vec![];
+
+    for field in &item_struct.fields {
+        let struct_ident = field
+            .ident
+            .clone()
+            .ok_or_else(|| Error::new(item_struct.span(), "Struct fields must have names"))?;
+        let signal_ident = format_ident!("signal_{}", struct_ident);
+        let get_method_ident = format_ident!("get_{}", struct_ident);
+        let change_method_ident = format_ident!("change_{}", struct_ident);
+        let ty = &field.ty;
+        let field_visibility = &field.vis;
+
+        signal_fields.push(parse_quote! {
+            #signal_ident: rsconnect::Signal<#ty>
+        });
+        init_signal_fields.push(parse_quote! {
+            #signal_ident: rsconnect::signal(init.#struct_ident)
+        });
+        reactive_data_get_methods.push(parse_quote! {
+            pub(super) fn #get_method_ident(&self) -> rsconnect::SignalReadGuard<'_, #ty> {
+                self.#signal_ident.read()
+            }
+        });
+        reactive_data_change_methods.push(parse_quote! {
+            pub(super) fn #change_method_ident<F: Fn(&mut #ty) -> ()>(&self, change: F) {
+                self.#signal_ident.update(change)
+            }
+        });
+        wrapper_get_methods.push(parse_quote! {
+            #field_visibility fn #get_method_ident(&self) -> rsconnect::SignalReadGuard<'_, #ty> {
+                self.inner.#get_method_ident()
+            }
+        });
+        wrapper_change_methods.push(parse_quote! {
+            #field_visibility fn #change_method_ident<F: Fn(&mut #ty) -> ()>(&mut self, change: F) {
+                self.inner.#change_method_ident(change)
+            }
+        });
+    }
+
+    let mut derived_fields: Vec<Field> = vec![];
+    let mut init_derived_fields: Vec<FieldValue> = vec![];
+    let mut two_phase_steps: Vec<TokenStream> = vec![];
+    let mut accessors: Vec<ImplItemFn> = vec![];
+
+    for (path, generics) in &attr.derived_paths {
+        let last_segment_ident = path
+            .segments
+            .last()
+            .ok_or_else(|| Error::new(path.span(), "Unexpectedly missing path segment"))?
+            .ident
+            .clone();
+        let derived_ident = format_ident!("derived_{}", last_segment_ident);
+
+        derived_fields.push(parse_quote! {
+            pub(super) #derived_ident: std::cell::OnceCell<#path::Struct #generics>
+        });
+        init_derived_fields.push(parse_quote! {
+            #derived_ident: std::cell::OnceCell::new()
+        });
+        two_phase_steps.push(quote! {
+            let #derived_ident = #path::Struct::new(reactive.clone());
+            reactive
+                .inner
+                .#derived_ident
+                .set(#derived_ident)
+                .unwrap_or_else(|_| panic!("derived memos set once at construction"));
+        });
+        accessors.push(parse_quote! {
+            pub fn #derived_ident(&self) -> &#path::Struct #generics {
+                self.inner
+                    .#derived_ident
+                    .get()
+                    .expect("derived memos initialized in Reactive::new")
+            }
+        });
+    }
+
+    Ok(quote! {
+        #item_struct
+        #visibility mod #module_name {
+            use super::*;
+            #(#struct_attributes)*
+            pub(super) struct ReactiveData #struct_generics #where_clause {
+                #(#signal_fields,)*
+                #(#derived_fields,)*
+            }
+            #(#struct_attributes)*
+            impl #struct_generics ReactiveData #passed_generics #where_clause {
+                pub(super) fn new(init: #struct_name #passed_generics) -> Self {
+                    Self {
+                        #(#init_signal_fields,)*
+                        #(#init_derived_fields,)*
+                    }
+                }
+                #(#reactive_data_get_methods)*
+                #(#reactive_data_change_methods)*
+            }
+            #(#struct_attributes)*
+            pub struct Reactive #struct_generics #where_clause {
+                pub(super) inner: std::rc::Rc<ReactiveData #passed_generics>,
+            }
+        }
+        impl #struct_generics Clone for #module_name::Reactive #passed_generics #where_clause {
+            fn clone(&self) -> Self {
+                Self {
+                    inner: std::rc::Rc::clone(&self.inner),
+                }
+            }
+        }
+        impl #struct_generics #module_name::Reactive #passed_generics #where_clause {
+            pub fn new(init: #struct_name #passed_generics) -> Self {
+                let reactive = Self {
+                    inner: std::rc::Rc::new(#module_name::ReactiveData::new(init)),
+                };
+                #(#two_phase_steps)*
+                reactive
+            }
+            #(#wrapper_get_methods)*
+            #(#wrapper_change_methods)*
+            #(#accessors)*
+        }
+    })
 }
 
 #[cfg(test)]
@@ -16,8 +151,23 @@ mod reactive_macro_tests {
     use quote::quote;
     use syn::parse_quote;
 
+    // Compare canonical AST renderings, not raw token-stream strings:
+    // proc-macro2's Display tightens adjacent punctuation only when lexed
+    // adjacently, so a source-lexed `>>` and an AST-re-emitted `> >` render
+    // differently for identical streams (even inside Group tokens). Parsing
+    // both sides into syn items removes that artifact and validates the
+    // output parses as Rust.
+    fn canonical_items(source: &str) -> Vec<String> {
+        use quote::ToTokens;
+        syn::parse_file(source)
+            .expect("output is not valid Rust")
+            .items
+            .into_iter()
+            .map(|item| item.to_token_stream().to_string())
+            .collect()
+    }
+
     #[test]
-    #[ignore]
     fn reactive_business_example() {
         let attr = ReactiveAttr {
             module_name: parse_quote!(business),
@@ -179,6 +329,6 @@ mod reactive_macro_tests {
         }
         .to_string();
 
-        assert_eq!(result, expected);
+        assert_eq!(canonical_items(&result), canonical_items(&expected));
     }
 }
