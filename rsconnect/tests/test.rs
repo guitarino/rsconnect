@@ -227,25 +227,42 @@ pub(crate) mod business_derived {
         fn calculate_address(&self) -> Address;
     }
 
+    #[allow(non_camel_case_types)]
+    trait ReturnedTypes<Address> {
+        type calculate_total_revenue_dollar;
+        type calculate_total_cost_dollar;
+        type calculate_profit_dollar;
+        type calculate_address;
+    }
+
+    impl<Address, Name: AsRef<str> + 'static, Data: BusinessData> ReturnedTypes<Address>
+        for business::Reactive<Name, Data>
+    {
+        type calculate_total_revenue_dollar = f32;
+        type calculate_total_cost_dollar = f32;
+        type calculate_profit_dollar = f32;
+        type calculate_address = Address;
+    }
+
     impl<Name: AsRef<str> + 'static, Data: BusinessData> Calculation<Data::Address>
         for business::Reactive<Name, Data>
     {
-        // Bodies verbatim — full trait dispatch at evaluation time, exactly
-        // as written by the user. `self` is the parent `Reactive` (held by
-        // clone in the memo closure), so every call in these bodies goes
-        // through its public API: field getters, sibling-derived getters
-        // (`self.get_profit_dollar()`), and nested reactives
-        // (`self.get_sales()...`) — just like in the old library.
-        fn calculate_total_revenue_dollar(&self) -> f32 {
+        fn calculate_total_revenue_dollar(
+            &self,
+        ) -> <Self as ReturnedTypes<Data::Address>>::calculate_total_revenue_dollar {
             (*self.get_items_sold() as f32) * *self.get_item_price_dollar()
         }
-        fn calculate_total_cost_dollar(&self) -> f32 {
+        fn calculate_total_cost_dollar(
+            &self,
+        ) -> <Self as ReturnedTypes<Data::Address>>::calculate_total_cost_dollar {
             (*self.get_items_produced() as f32) * *self.get_item_cost_dollar()
         }
-        fn calculate_profit_dollar(&self) -> f32 {
+        fn calculate_profit_dollar(
+            &self,
+        ) -> <Self as ReturnedTypes<Data::Address>>::calculate_profit_dollar {
             *self.get_total_revenue_dollar() - *self.get_total_cost_dollar()
         }
-        fn calculate_address(&self) -> Data::Address {
+        fn calculate_address(&self) -> <Self as ReturnedTypes<Data::Address>>::calculate_address {
             self.get_data().get_address()
         }
     }
