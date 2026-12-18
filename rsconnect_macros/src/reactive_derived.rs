@@ -46,16 +46,6 @@ impl ReactiveDerivedTraitFn {
             ));
         }
 
-        // Door-2 rule: derived outputs become memos, which need owned values
-        // (T: 'static + PartialEq). The old crate supported reference returns
-        // via ReturnedTypes + lifetimes; that machinery is retired for them.
-        if matches!(return_type, Type::Reference(_)) {
-            return Err(Error::new(
-                return_type.span(),
-                "Derived methods must return owned values: they become memos, which need T: 'static + PartialEq",
-            ));
-        }
-
         if trait_fn.sig.inputs.len() != 1 {
             return Err(Error::new(
                 trait_fn.sig.span(),
@@ -614,14 +604,16 @@ mod reactive_derived_macro_tests {
     }
 
     #[test]
-    fn rejects_reference_return() {
+    fn accepts_reference_return() {
+        // References are not rejected up front: a `&'static` return satisfies
+        // the memo's `T: 'static + PartialEq` requirement, and any lifetime
+        // problem surfaces from the generated code's own bounds.
         let item: ItemTrait = parse_quote! {
             pub(crate) trait PersonDerived {
-                fn full_name(&self) -> &str { "x" }
+                fn full_name(&self) -> &'static str { "x" }
             }
         };
-        let err = reactive_derived(person_attr(), item).unwrap_err();
-        assert!(err.to_string().contains("owned values"));
+        assert!(reactive_derived(person_attr(), item).is_ok());
     }
 
     #[test]
