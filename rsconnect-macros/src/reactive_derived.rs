@@ -1,16 +1,20 @@
 use crate::attr_reactive_derived::ReactiveDerivedAttr;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
+use syn::fold::{Fold, fold_type};
 use syn::{
-    Error, Field, FnArg, GenericParam, Ident, ItemTrait, Result, ReturnType, TraitItem,
-    TraitItemFn, TraitItemType, Type, parse_quote, spanned::Spanned,
+    Block, Error, Field, FnArg, GenericArgument, GenericParam, Ident, ImplItemFn, ImplItemType,
+    ItemTrait, PathArguments, Result, ReturnType, TraitItem, TraitItemFn, TraitItemType, Type,
+    TypeParamBound, parse_quote, spanned::Spanned,
 };
 
 struct ReactiveDerivedTraitFn {
+    method_ident: Ident,
     signal_ident: Ident,
     get_method_ident: Ident,
     calculate_method_ident: Ident,
     return_type: Type,
+    fn_block: Block,
 }
 
 impl ReactiveDerivedTraitFn {
@@ -75,20 +79,48 @@ impl ReactiveDerivedTraitFn {
             ));
         }
 
-        if trait_fn.default.is_none() {
-            return Err(Error::new(
+        let fn_block = trait_fn.default.clone().ok_or_else(|| {
+            Error::new(
                 trait_fn.sig.span(),
                 "Trait functions must have a definition",
-            ));
-        }
+            )
+        })?;
 
         let field_ident = &trait_fn.sig.ident;
         Ok(Self {
+            method_ident: field_ident.clone(),
             signal_ident: format_ident!("signal_{}", field_ident),
             get_method_ident: format_ident!("get_{}", field_ident),
             calculate_method_ident: format_ident!("calculate_{}", field_ident),
             return_type,
+            fn_block,
         })
+    }
+}
+
+// Substitutes the derived trait's type parameters with the arguments passed
+// to it (e.g. `Address` -> `Data::Address`) so a getter's declared return
+// type can be instantiated for a concrete parent reactive. Positional: the
+// Nth type parameter maps to the Nth passed argument, exactly as the compiler
+// instantiates generics. Not bound analysis - just applying what the attr
+// already states.
+struct ParamInstantiator {
+    replacements: Vec<(Ident, Type)>,
+}
+
+impl Fold for ParamInstantiator {
+    fn fold_type(&mut self, ty: Type) -> Type {
+        if let Type::Path(path) = &ty
+            && path.qself.is_none()
+            && path.path.segments.len() == 1
+        {
+            let ident = &path.path.segments[0].ident;
+            if let Some((_, replacement)) = self.replacements.iter().find(|(name, _)| name == ident)
+            {
+                return replacement.clone();
+            }
+        }
+        fold_type(self, ty)
     }
 }
 
@@ -173,6 +205,250 @@ pub(crate) fn reactive_derived(
         quote! { <#(#returned_types_params),*> }
     };
 
+    // ---- Part 2: Struct::new and the per-reactive-path trait impls ----
+
+    // One named clone and one memo per method. The clone is a cheap `Rc`
+    // handle copy; the memo closure holds it and dispatches at evaluation
+    // time through the `Calculation` trait on the parent reactive.
+    let clone_lets: Vec<TokenStream> = trait_fns
+        .iter()
+        .map(|trait_fn| {
+            let reactive_ident = format_ident!("reactive_{}", trait_fn.method_ident);
+            quote! {
+                let #reactive_ident = reactive.clone();
+            }
+        })
+        .collect();
+
+    let memo_fields: Vec<TokenStream> = trait_fns
+        .iter()
+        .map(|trait_fn| {
+            let signal_ident = &trait_fn.signal_ident;
+            let reactive_ident = format_ident!("reactive_{}", trait_fn.method_ident);
+            let calculate_method_ident = &trait_fn.calculate_method_ident;
+            quote! {
+                #signal_ident: rsconnect::memo(move || #reactive_ident.#calculate_method_ident())
+            }
+        })
+        .collect();
+
+    // The `Struct` impl is parameterized by the trait's generics with `'static`
+    // added to each type param: memo construction requires `T: 'static`.
+    let mut struct_impl_generics = item_trait.generics.clone();
+    for param in &mut struct_impl_generics.params {
+        if let GenericParam::Type(type_param) = param {
+            type_param.bounds.push(parse_quote! {'static});
+        }
+    }
+    let (struct_impl_generics, struct_passed_generics, _) = struct_impl_generics.split_for_impl();
+
+    // `Struct::new` takes a clone of the parent reactive. Built from the first
+    // reactive path; its parameter list is the attr's middle generics with the
+    // associated-type equality binding attached to the parent's data bound.
+    // That binding (`Data: BusinessData<Address = Address>`) is only valid
+    // here, inside `impl<... Address ...> Struct<Address>`, where the trait's
+    // type parameter is in scope - it ties the parent's associated type to the
+    // memo field's type, which the memo results must match. It is derived from
+    // the attr's passed args: a path `Base::Assoc` names the parent param
+    // (`Base`) and the associated type (`Assoc`), tied to the trait's matching
+    // type parameter as the binding's value.
+    let struct_impl_block: Option<TokenStream> =
+        attr.reactive_paths
+            .first()
+            .map(|(path, middle_generics, passed_generics)| {
+                let middle_generics = middle_generics.clone().unwrap_or_default();
+                let (_, middle_passed_generics, _) = middle_generics.split_for_impl();
+
+                let mut struct_new_generics = middle_generics.clone();
+                if let Some(passed_generics) = passed_generics {
+                    for arg in &passed_generics.args {
+                        if let GenericArgument::Type(Type::Path(arg_path)) = arg
+                            && arg_path.path.segments.len() >= 2
+                        {
+                            let base_ident = &arg_path.path.segments[0].ident;
+                            let assoc_ident = &arg_path.path.segments.last().unwrap().ident;
+                            let value_ident = item_trait
+                                .generics
+                                .params
+                                .iter()
+                                .find_map(|param| {
+                                    if let GenericParam::Type(type_param) = param
+                                        && type_param.ident == *assoc_ident
+                                    {
+                                        Some(type_param.ident.clone())
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or_else(|| assoc_ident.clone());
+                            for param in &mut struct_new_generics.params {
+                                if let GenericParam::Type(type_param) = param
+                                    && type_param.ident == *base_ident
+                                {
+                                    for bound in &mut type_param.bounds {
+                                        if let TypeParamBound::Trait(trait_bound) = bound
+                                            && let Some(last_segment) =
+                                                trait_bound.path.segments.last_mut()
+                                        {
+                                            match &mut last_segment.arguments {
+                                                PathArguments::AngleBracketed(angle_bracketed) => {
+                                                    angle_bracketed.args.push(parse_quote! {
+                                                        #assoc_ident = #value_ident
+                                                    });
+                                                }
+                                                PathArguments::None => {
+                                                    last_segment.arguments =
+                                                        PathArguments::AngleBracketed(
+                                                            parse_quote! {
+                                                                <#assoc_ident = #value_ident>
+                                                            },
+                                                        );
+                                                }
+                                                PathArguments::Parenthesized(_) => {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let (struct_new_generics, _, _) = struct_new_generics.split_for_impl();
+
+                quote! {
+                    impl #struct_impl_generics Struct #struct_passed_generics {
+                        pub fn new #struct_new_generics(
+                            reactive: #path::Reactive #middle_passed_generics
+                        ) -> Self {
+                            #(#clone_lets)*
+                            Self {
+                                #(#memo_fields,)*
+                            }
+                        }
+                    }
+                }
+            });
+
+    // The three trait impls, one set per reactive path: `ReturnedTypes`
+    // (associated-type assignments), `Calculation` (projection signatures +
+    // user bodies verbatim), and the public derived trait (getters reading the
+    // memos through the parent's public accessor).
+    let path_impls: Vec<TokenStream> = attr
+        .reactive_paths
+        .iter()
+        .map(|(path, middle_generics, passed_generics)| {
+            let middle_generics = middle_generics.clone().unwrap_or_default();
+            let (middle_impl_generics, middle_passed_generics, _) =
+                middle_generics.split_for_impl();
+            let passed_generics_ts = quote! { #passed_generics };
+
+            // `ReturnedTypes` impl header: the trait's parameter names (bounds
+            // dropped - associated types need no bounds) then the parent's
+            // generics, verbatim.
+            let mut returned_types_impl_generics = middle_generics.clone();
+            for (index, param) in returned_types_params.iter().enumerate() {
+                returned_types_impl_generics.params.insert(index, param.clone());
+            }
+            let (returned_types_impl_generics, _, _) =
+                returned_types_impl_generics.split_for_impl();
+
+            let returned_types_impl_associated_types: Vec<ImplItemType> = trait_fns
+                .iter()
+                .map(|trait_fn| {
+                    let calculate_method_ident = &trait_fn.calculate_method_ident;
+                    let return_type = &trait_fn.return_type;
+                    parse_quote! {
+                        type #calculate_method_ident = #return_type;
+                    }
+                })
+                .collect();
+
+            // `Calculation` impl: each signature is a projection the type
+            // system resolves through the `ReturnedTypes` impl above; bodies
+            // are the user's, verbatim, running on `&Reactive` at memo
+            // evaluation time through the parent's public API.
+            let calculation_impl_methods: Vec<ImplItemFn> = trait_fns
+                .iter()
+                .map(|trait_fn| {
+                    let calculate_method_ident = &trait_fn.calculate_method_ident;
+                    let fn_block = &trait_fn.fn_block;
+                    parse_quote! {
+                        fn #calculate_method_ident(&self) -> <Self as ReturnedTypes #passed_generics_ts>::#calculate_method_ident #fn_block
+                    }
+                })
+                .collect();
+
+            // Public derived-trait impl: getters instantiate the trait's type
+            // parameters with the passed arguments, then read the memo through
+            // `derived_<module>()` - the parent's public accessor. Nothing
+            // from the main module's internals is named here.
+            let derived_fn_ident = format_ident!("derived_{}", module_ident);
+            let trait_type_params: Vec<Ident> = item_trait
+                .generics
+                .params
+                .iter()
+                .filter_map(|param| {
+                    if let GenericParam::Type(type_param) = param {
+                        Some(type_param.ident.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let passed_arg_types: Vec<Type> = passed_generics
+                .as_ref()
+                .map(|args| {
+                    args.args
+                        .iter()
+                        .filter_map(|arg| {
+                            if let GenericArgument::Type(ty) = arg {
+                                Some(ty.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let replacements: Vec<(Ident, Type)> =
+                trait_type_params.into_iter().zip(passed_arg_types).collect();
+            let derived_trait_impl_methods: Vec<ImplItemFn> = trait_fns
+                .iter()
+                .map(|trait_fn| {
+                    let get_method_ident = &trait_fn.get_method_ident;
+                    let signal_ident = &trait_fn.signal_ident;
+                    let instantiated_return_type = ParamInstantiator {
+                        replacements: replacements.clone(),
+                    }
+                    .fold_type(trait_fn.return_type.clone());
+                    parse_quote! {
+                        fn #get_method_ident(&self) -> rsconnect::ComputedRef<'_, #instantiated_return_type> {
+                            self.#derived_fn_ident().#signal_ident.read()
+                        }
+                    }
+                })
+                .collect();
+
+            quote! {
+                impl #returned_types_impl_generics ReturnedTypes #returned_types_generics
+                    for #path::Reactive #middle_passed_generics
+                {
+                    #(#returned_types_impl_associated_types)*
+                }
+                impl #middle_impl_generics Calculation #passed_generics_ts
+                    for #path::Reactive #middle_passed_generics
+                {
+                    #(#calculation_impl_methods)*
+                }
+                impl #middle_impl_generics #trait_name #passed_generics_ts
+                    for #path::Reactive #middle_passed_generics
+                {
+                    #(#derived_trait_impl_methods)*
+                }
+            }
+        })
+        .collect();
+
     Ok(quote! {
         #visibility trait #trait_name #trait_generics #where_clause {
             #(#get_trait_methods)*
@@ -183,6 +459,7 @@ pub(crate) fn reactive_derived(
             pub struct Struct #trait_generics #where_clause {
                 #(#signal_fields,)*
             }
+            #struct_impl_block
             trait Calculation #trait_generics #where_clause {
                 #(#calculate_trait_methods)*
             }
@@ -190,6 +467,7 @@ pub(crate) fn reactive_derived(
             trait ReturnedTypes #returned_types_generics {
                 #(#returned_types_associated_types)*
             }
+            #(#path_impls)*
         }
     })
 }
@@ -245,12 +523,33 @@ mod reactive_derived_macro_tests {
                 pub struct Struct {
                     signal_full_name: rsconnect::Computed<String>,
                 }
+                impl Struct {
+                    pub fn new(reactive: person::Reactive) -> Self {
+                        let reactive_full_name = reactive.clone();
+                        Self {
+                            signal_full_name: rsconnect::memo(move || reactive_full_name.calculate_full_name()),
+                        }
+                    }
+                }
                 trait Calculation {
                     fn calculate_full_name(&self) -> String;
                 }
                 #[allow(non_camel_case_types)]
                 trait ReturnedTypes {
                     type calculate_full_name;
+                }
+                impl ReturnedTypes for person::Reactive {
+                    type calculate_full_name = String;
+                }
+                impl Calculation for person::Reactive {
+                    fn calculate_full_name(&self) -> <Self as ReturnedTypes>::calculate_full_name {
+                        format!("{} {}", *self.get_first_name(), *self.get_last_name())
+                    }
+                }
+                impl PersonDerived for person::Reactive {
+                    fn get_full_name(&self) -> rsconnect::ComputedRef<'_, String> {
+                        self.derived_person_derived().signal_full_name.read()
+                    }
                 }
             }
         }
@@ -326,7 +625,6 @@ mod reactive_derived_macro_tests {
     }
 
     #[test]
-    #[ignore]
     fn reactive_derived_business_example() {
         let attr = ReactiveDerivedAttr {
             derived_module_name: parse_quote!(business_derived),
@@ -373,7 +671,7 @@ mod reactive_derived_macro_tests {
                 }
                 impl<Address: ToString + PartialEq + 'static> Struct<Address> {
                     pub fn new<Name: AsRef<str> + 'static, Data: BusinessData<Address = Address>>(
-                        reactive: business::Reactive<Name, Data>,
+                        reactive: business::Reactive<Name, Data>
                     ) -> Self {
                         let reactive_total_revenue_dollar = reactive.clone();
                         let reactive_total_cost_dollar = reactive.clone();
@@ -411,24 +709,16 @@ mod reactive_derived_macro_tests {
                 impl<Name: AsRef<str> + 'static, Data: BusinessData> Calculation<Data::Address>
                     for business::Reactive<Name, Data>
                 {
-                    fn calculate_total_revenue_dollar(
-                        &self,
-                    ) -> <Self as ReturnedTypes<Data::Address>>::calculate_total_revenue_dollar {
+                    fn calculate_total_revenue_dollar(&self) -> <Self as ReturnedTypes<Data::Address>>::calculate_total_revenue_dollar {
                         (*self.get_items_sold() as f32) * *self.get_item_price_dollar()
                     }
-                    fn calculate_total_cost_dollar(
-                        &self,
-                    ) -> <Self as ReturnedTypes<Data::Address>>::calculate_total_cost_dollar {
+                    fn calculate_total_cost_dollar(&self) -> <Self as ReturnedTypes<Data::Address>>::calculate_total_cost_dollar {
                         (*self.get_items_produced() as f32) * *self.get_item_cost_dollar()
                     }
-                    fn calculate_profit_dollar(
-                        &self,
-                    ) -> <Self as ReturnedTypes<Data::Address>>::calculate_profit_dollar {
+                    fn calculate_profit_dollar(&self) -> <Self as ReturnedTypes<Data::Address>>::calculate_profit_dollar {
                         *self.get_total_revenue_dollar() - *self.get_total_cost_dollar()
                     }
-                    fn calculate_address(
-                        &self,
-                    ) -> <Self as ReturnedTypes<Data::Address>>::calculate_address {
+                    fn calculate_address(&self) -> <Self as ReturnedTypes<Data::Address>>::calculate_address {
                         self.get_data().get_address()
                     }
                 }
