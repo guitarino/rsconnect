@@ -174,25 +174,29 @@ pub(crate) fn reactive_derived(
         })
         .collect();
 
-    // ReturnedTypes parameters: the trait's parameter names with bounds
-    // dropped - they only carry associated types, which need no bounds.
-    let returned_types_params: Vec<GenericParam> = item_trait
+    // The trait's type-parameter names - one list for every position they
+    // appear in. Bounds are irrelevant everywhere: `ReturnedTypes` params
+    // only carry associated types (which need no bounds), the `Calculation`
+    // bound's argument list takes bare types, and the substitution map
+    // matches by name. A bare ident is also a valid parameter declaration,
+    // so the same names serve the declarations too.
+    let trait_type_params: Vec<Ident> = item_trait
         .generics
         .params
         .iter()
-        .map(|param| match param {
-            GenericParam::Type(type_param) => {
-                let ident = &type_param.ident;
-                parse_quote! { #ident }
+        .filter_map(|param| {
+            if let GenericParam::Type(type_param) = param {
+                Some(type_param.ident.clone())
+            } else {
+                None
             }
-            other => other.clone(),
         })
         .collect();
 
-    let returned_types_generics = if returned_types_params.is_empty() {
+    let returned_types_generics = if trait_type_params.is_empty() {
         quote! {}
     } else {
-        quote! { <#(#returned_types_params),*> }
+        quote! { <#(#trait_type_params),*> }
     };
 
     // ---- Part 2: Struct::new and the per-reactive-path trait impls ----
@@ -234,18 +238,6 @@ pub(crate) fn reactive_derived(
     // parameter is named `Reactive` to stay clear of the user's generics;
     // `#[allow(private_bounds)]` covers `Calculation` being private to this
     // module - it is implemented for all passed parents.
-    let trait_type_params: Vec<Ident> = item_trait
-        .generics
-        .params
-        .iter()
-        .filter_map(|param| {
-            if let GenericParam::Type(type_param) = param {
-                Some(type_param.ident.clone())
-            } else {
-                None
-            }
-        })
-        .collect();
     let calculation_bound = if trait_type_params.is_empty() {
         quote! { Calculation }
     } else {
@@ -276,12 +268,12 @@ pub(crate) fn reactive_derived(
                 middle_generics.split_for_impl();
             let passed_generics_ts = quote! { #passed_generics };
 
-            // `ReturnedTypes` impl header: the trait's parameter names (bounds
-            // dropped - associated types need no bounds) then the parent's
-            // generics, verbatim.
+            // `ReturnedTypes` impl header: the trait's type-parameter names
+            // then the parent's generics, verbatim.
             let mut returned_types_impl_generics = middle_generics.clone();
-            for (index, param) in returned_types_params.iter().enumerate() {
-                returned_types_impl_generics.params.insert(index, param.clone());
+            for (index, ident) in trait_type_params.iter().enumerate() {
+                let param: GenericParam = parse_quote! { #ident };
+                returned_types_impl_generics.params.insert(index, param);
             }
             let (returned_types_impl_generics, _, _) =
                 returned_types_impl_generics.split_for_impl();
