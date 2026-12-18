@@ -222,15 +222,11 @@ pub(crate) fn reactive_derived(
         })
         .collect();
 
-    // The `Struct` impl is parameterized by the trait's generics with `'static`
-    // added to each type param: memo construction requires `T: 'static`.
-    let mut struct_impl_generics = item_trait.generics.clone();
-    for param in &mut struct_impl_generics.params {
-        if let GenericParam::Type(type_param) = param {
-            type_param.bounds.push(parse_quote! {'static});
-        }
-    }
-    let (struct_impl_generics, struct_passed_generics, _) = struct_impl_generics.split_for_impl();
+    // The `Struct` impl carries the trait's generics verbatim. A derived
+    // method returning one of them memoizes it, and `rsconnect::memo` needs
+    // `T: PartialEq + 'static` - so those bounds are part of what the user
+    // declares on the trait, not something the generator adds.
+    let (struct_impl_generics, struct_passed_generics, _) = item_trait.generics.split_for_impl();
 
     // `Struct::new` is generic over the parent: any reactive type that is
     // `Clone` and implements `Calculation` for the trait's type parameters can
@@ -565,7 +561,7 @@ mod reactive_derived_macro_tests {
         };
 
         let business_trait: ItemTrait = parse_quote! {
-            pub(crate) trait BusinessDerived<Address: ToString + PartialEq> {
+            pub(crate) trait BusinessDerived<Address: ToString + PartialEq + 'static> {
                 fn total_revenue_dollar(&self) -> f32 {
                     (*self.get_items_sold() as f32) * *self.get_item_price_dollar()
                 }
@@ -584,7 +580,7 @@ mod reactive_derived_macro_tests {
         let result = reactive_derived(attr, business_trait).unwrap().to_string();
 
         let expected = quote! {
-            pub(crate) trait BusinessDerived<Address: ToString + PartialEq> {
+            pub(crate) trait BusinessDerived<Address: ToString + PartialEq + 'static> {
                 fn get_total_revenue_dollar(&self) -> rsconnect::ComputedRef<'_, f32>;
                 fn get_total_cost_dollar(&self) -> rsconnect::ComputedRef<'_, f32>;
                 fn get_profit_dollar(&self) -> rsconnect::ComputedRef<'_, f32>;
@@ -592,7 +588,7 @@ mod reactive_derived_macro_tests {
             }
             pub(crate) mod business_derived {
                 use super::*;
-                pub struct Struct<Address: ToString + PartialEq> {
+                pub struct Struct<Address: ToString + PartialEq + 'static> {
                     signal_total_revenue_dollar: rsconnect::Computed<f32>,
                     signal_total_cost_dollar: rsconnect::Computed<f32>,
                     signal_profit_dollar: rsconnect::Computed<f32>,
@@ -613,7 +609,7 @@ mod reactive_derived_macro_tests {
                         }
                     }
                 }
-                trait Calculation<Address: ToString + PartialEq> {
+                trait Calculation<Address: ToString + PartialEq + 'static> {
                     fn calculate_total_revenue_dollar(&self) -> f32;
                     fn calculate_total_cost_dollar(&self) -> f32;
                     fn calculate_profit_dollar(&self) -> f32;
