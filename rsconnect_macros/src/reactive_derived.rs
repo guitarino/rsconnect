@@ -4,8 +4,8 @@ use quote::{format_ident, quote};
 use syn::fold::{Fold, fold_type};
 use syn::{
     Block, Error, Field, FnArg, GenericArgument, GenericParam, Ident, ImplItemFn, ImplItemType,
-    ItemTrait, PathArguments, Result, ReturnType, TraitItem, TraitItemFn, TraitItemType, Type,
-    TypeParamBound, parse_quote, spanned::Spanned,
+    ItemTrait, Result, ReturnType, TraitItem, TraitItemFn, TraitItemType, Type, parse_quote,
+    spanned::Spanned,
 };
 
 struct ReactiveDerivedTraitFn {
@@ -232,92 +232,40 @@ pub(crate) fn reactive_derived(
     }
     let (struct_impl_generics, struct_passed_generics, _) = struct_impl_generics.split_for_impl();
 
-    // `Struct::new` takes a clone of the parent reactive. Built from the first
-    // reactive path; its parameter list is the attr's middle generics with the
-    // associated-type equality binding attached to the parent's data bound.
-    // That binding (`Data: BusinessData<Address = Address>`) is only valid
-    // here, inside `impl<... Address ...> Struct<Address>`, where the trait's
-    // type parameter is in scope - it ties the parent's associated type to the
-    // memo field's type, which the memo results must match. It is derived from
-    // the attr's passed args: a path `Base::Assoc` names the parent param
-    // (`Base`) and the associated type (`Assoc`), tied to the trait's matching
-    // type parameter as the binding's value.
-    let struct_impl_block: Option<TokenStream> =
-        attr.reactive_paths
-            .first()
-            .map(|(path, middle_generics, passed_generics)| {
-                let middle_generics = middle_generics.clone().unwrap_or_default();
-                let (_, middle_passed_generics, _) = middle_generics.split_for_impl();
-
-                let mut struct_new_generics = middle_generics.clone();
-                if let Some(passed_generics) = passed_generics {
-                    for arg in &passed_generics.args {
-                        if let GenericArgument::Type(Type::Path(arg_path)) = arg
-                            && arg_path.path.segments.len() >= 2
-                        {
-                            let base_ident = &arg_path.path.segments[0].ident;
-                            let assoc_ident = &arg_path.path.segments.last().unwrap().ident;
-                            let value_ident = item_trait
-                                .generics
-                                .params
-                                .iter()
-                                .find_map(|param| {
-                                    if let GenericParam::Type(type_param) = param
-                                        && type_param.ident == *assoc_ident
-                                    {
-                                        Some(type_param.ident.clone())
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .unwrap_or_else(|| assoc_ident.clone());
-                            for param in &mut struct_new_generics.params {
-                                if let GenericParam::Type(type_param) = param
-                                    && type_param.ident == *base_ident
-                                {
-                                    for bound in &mut type_param.bounds {
-                                        if let TypeParamBound::Trait(trait_bound) = bound
-                                            && let Some(last_segment) =
-                                                trait_bound.path.segments.last_mut()
-                                        {
-                                            match &mut last_segment.arguments {
-                                                PathArguments::AngleBracketed(angle_bracketed) => {
-                                                    angle_bracketed.args.push(parse_quote! {
-                                                        #assoc_ident = #value_ident
-                                                    });
-                                                }
-                                                PathArguments::None => {
-                                                    last_segment.arguments =
-                                                        PathArguments::AngleBracketed(
-                                                            parse_quote! {
-                                                                <#assoc_ident = #value_ident>
-                                                            },
-                                                        );
-                                                }
-                                                PathArguments::Parenthesized(_) => {}
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    // `Struct::new` is generic over the parent: any reactive type that is
+    // `Clone` and implements `Calculation` for the trait's type parameters can
+    // build the struct, so one constructor serves every reactive path. The
+    // parameter is named `Reactive` to stay clear of the user's generics;
+    // `#[allow(private_bounds)]` covers `Calculation` being private to this
+    // module - it is implemented for all passed parents.
+    let trait_type_params: Vec<Ident> = item_trait
+        .generics
+        .params
+        .iter()
+        .filter_map(|param| {
+            if let GenericParam::Type(type_param) = param {
+                Some(type_param.ident.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
+    let calculation_bound = if trait_type_params.is_empty() {
+        quote! { Calculation }
+    } else {
+        quote! { Calculation<#(#trait_type_params),*> }
+    };
+    let struct_impl_block = quote! {
+        impl #struct_impl_generics Struct #struct_passed_generics {
+            #[allow(private_bounds)]
+            pub fn new<Reactive: Clone + #calculation_bound + 'static>(reactive: Reactive) -> Self {
+                #(#clone_lets)*
+                Self {
+                    #(#memo_fields,)*
                 }
-                let (struct_new_generics, _, _) = struct_new_generics.split_for_impl();
-
-                quote! {
-                    impl #struct_impl_generics Struct #struct_passed_generics {
-                        pub fn new #struct_new_generics(
-                            reactive: #path::Reactive #middle_passed_generics
-                        ) -> Self {
-                            #(#clone_lets)*
-                            Self {
-                                #(#memo_fields,)*
-                            }
-                        }
-                    }
-                }
-            });
+            }
+        }
+    };
 
     // The three trait impls, one set per reactive path: `ReturnedTypes`
     // (associated-type assignments), `Calculation` (projection signatures +
@@ -373,18 +321,6 @@ pub(crate) fn reactive_derived(
             // `derived_<module>()` - the parent's public accessor. Nothing
             // from the main module's internals is named here.
             let derived_fn_ident = format_ident!("derived_{}", module_ident);
-            let trait_type_params: Vec<Ident> = item_trait
-                .generics
-                .params
-                .iter()
-                .filter_map(|param| {
-                    if let GenericParam::Type(type_param) = param {
-                        Some(type_param.ident.clone())
-                    } else {
-                        None
-                    }
-                })
-                .collect();
             let passed_arg_types: Vec<Type> = passed_generics
                 .as_ref()
                 .map(|args| {
@@ -401,7 +337,7 @@ pub(crate) fn reactive_derived(
                 })
                 .unwrap_or_default();
             let replacements: Vec<(Ident, Type)> =
-                trait_type_params.into_iter().zip(passed_arg_types).collect();
+                trait_type_params.iter().cloned().zip(passed_arg_types).collect();
             let derived_trait_impl_methods: Vec<ImplItemFn> = trait_fns
                 .iter()
                 .map(|trait_fn| {
@@ -514,7 +450,8 @@ mod reactive_derived_macro_tests {
                     signal_full_name: rsconnect::Computed<String>,
                 }
                 impl Struct {
-                    pub fn new(reactive: person::Reactive) -> Self {
+                    #[allow(private_bounds)]
+                    pub fn new<Reactive: Clone + Calculation + 'static>(reactive: Reactive) -> Self {
                         let reactive_full_name = reactive.clone();
                         Self {
                             signal_full_name: rsconnect::memo(move || reactive_full_name.calculate_full_name()),
@@ -662,9 +599,8 @@ mod reactive_derived_macro_tests {
                     signal_address: rsconnect::Computed<Address>,
                 }
                 impl<Address: ToString + PartialEq + 'static> Struct<Address> {
-                    pub fn new<Name: AsRef<str> + 'static, Data: BusinessData<Address = Address>>(
-                        reactive: business::Reactive<Name, Data>
-                    ) -> Self {
+                    #[allow(private_bounds)]
+                    pub fn new<Reactive: Clone + Calculation<Address> + 'static>(reactive: Reactive) -> Self {
                         let reactive_total_revenue_dollar = reactive.clone();
                         let reactive_total_cost_dollar = reactive.clone();
                         let reactive_profit_dollar = reactive.clone();
@@ -737,41 +673,41 @@ mod reactive_derived_macro_tests {
         assert_eq!(canonical_items(&result), canonical_items(&expected));
     }
 
-    // ---- Bug demonstrations for the concerns raised at 0006 completion ----
-    // Each test asserts the DESIRED behavior and currently FAILS. They are
-    // #[ignore]d until the decisions are made; see project-management.
-
     #[test]
-    #[ignore]
-    fn associated_type_binding_follows_trait_param_name() {
+    fn one_generic_constructor_serves_every_path() {
         let attr = ReactiveDerivedAttr {
             derived_module_name: parse_quote!(business_derived),
-            reactive_paths: vec![(
-                parse_quote!(business),
-                Some(parse_quote!(<Name: AsRef<str> + 'static, Data: BusinessData>)),
-                Some(parse_quote!(<Data::Address>)),
-            )],
+            reactive_paths: vec![
+                (
+                    parse_quote!(business),
+                    Some(parse_quote!(<Name: AsRef<str> + 'static, Data: BusinessData>)),
+                    Some(parse_quote!(<Data::Address>)),
+                ),
+                (parse_quote!(sales), None, None),
+            ],
         };
         let item: ItemTrait = parse_quote! {
-            pub(crate) trait BusinessDerived<Addr: ToString + PartialEq> {
-                fn address(&self) -> Addr {
-                    self.get_data().get_address()
+            pub(crate) trait BusinessDerived {
+                fn revenue(&self) -> f32 {
+                    0.0
                 }
             }
         };
         let result = reactive_derived(attr, item).unwrap().to_string();
-        // Desired: the binding attached to Struct::new ties BusinessData's
-        // associated type `Address` to the trait's parameter `Addr`:
-        // `Data: BusinessData<Address = Addr>`. The generator currently
-        // derives both sides from the passed-arg path's last segment, so it
-        // emits `<Address = Address>` - `Address` is not in scope there
-        // (the parameter is `Addr`), so the generated code does not compile.
-        assert!(
-            canonical_items(&result)
-                .iter()
-                .any(|item| item.contains("BusinessData < Address = Addr >"))
-        );
+        // One constructor serves every path: it is generic over the parent
+        // and bounded only by `Calculation`, which each parent reactive
+        // implements - no per-path parameterization.
+        let items = canonical_items(&result);
+        assert_eq!(items.iter().filter(|i| i.contains("pub fn new")).count(), 1);
+        let module_item = items.iter().find(|i| i.contains("pub fn new")).unwrap();
+        let after_new = module_item.split("pub fn new").nth(1).unwrap();
+        assert!(after_new.trim_start().starts_with('<'));
+        assert!(after_new.contains("Calculation"));
     }
+
+    // ---- Bug demonstrations for the concerns raised at 0006 completion ----
+    // Each test asserts the DESIRED behavior and currently FAILS. They are
+    // #[ignore]d until the decisions are made; see project-management.
 
     #[test]
     #[ignore]
@@ -803,35 +739,6 @@ mod reactive_derived_macro_tests {
         // signatures. Currently the generator silently emits a bare `Other`,
         // which fails to compile far away, inside macro expansion.
         assert!(result.is_err());
-    }
-
-    #[test]
-    #[ignore]
-    fn every_reactive_path_gets_a_constructor() {
-        let attr = ReactiveDerivedAttr {
-            derived_module_name: parse_quote!(business_derived),
-            reactive_paths: vec![
-                (
-                    parse_quote!(business),
-                    Some(parse_quote!(<Name: AsRef<str> + 'static, Data: BusinessData>)),
-                    Some(parse_quote!(<Data::Address>)),
-                ),
-                (parse_quote!(sales), None, None),
-            ],
-        };
-        let item: ItemTrait = parse_quote! {
-            pub(crate) trait BusinessDerived {
-                fn revenue(&self) -> f32 {
-                    0.0
-                }
-            }
-        };
-        let result = reactive_derived(attr, item).unwrap().to_string();
-        // Desired: both paths are wired - the module can build its Struct
-        // from a `sales::Reactive` too. Currently `Struct::new` is emitted
-        // from the first path only; the second path's trait impls dangle
-        // without a constructor (the attr grammar accepts multiple paths).
-        assert_eq!(result.matches("pub fn new").count(), 2);
     }
 
     #[test]
