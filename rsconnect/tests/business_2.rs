@@ -60,6 +60,11 @@ fn business() {
     assert_eq!(*b.get_profit_dollar(), 20.0);
     assert_eq!(*b.get_production().get_total_cost_dollar(), 100.0);
     assert_eq!(*b.get_sales().get_total_revenue_dollar(), 120.0);
+    // Nested field access (not derived): the parent exposes the children's
+    // reactives through field getters; the children's own field getters
+    // compose on top of them.
+    assert_eq!(*b.get_sales().get_item_price_dollar(), 20.0);
+    assert_eq!(*b.get_production().get_items_produced(), 10);
     assert_eq!(*b.get_tax(), 6.0);
 
     // Nested mutations run inside an action: effects observe consistent

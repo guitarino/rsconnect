@@ -69,22 +69,22 @@ pub mod business {
         }
         // `Signal::update` takes `&self` — mutation flows through the samara
         // graph, so the signal fields need no interior mutability at all.
-        pub(super) fn change_item_price_dollar<F: Fn(&mut f32) -> ()>(&self, change: F) {
+        pub(super) fn change_item_price_dollar<F: Fn(&mut f32)>(&self, change: F) {
             self.signal_item_price_dollar.update(change)
         }
-        pub(super) fn change_items_sold<F: Fn(&mut u32) -> ()>(&self, change: F) {
+        pub(super) fn change_items_sold<F: Fn(&mut u32)>(&self, change: F) {
             self.signal_items_sold.update(change)
         }
-        pub(super) fn change_item_cost_dollar<F: Fn(&mut f32) -> ()>(&self, change: F) {
+        pub(super) fn change_item_cost_dollar<F: Fn(&mut f32)>(&self, change: F) {
             self.signal_item_cost_dollar.update(change)
         }
-        pub(super) fn change_items_produced<F: Fn(&mut u32) -> ()>(&self, change: F) {
+        pub(super) fn change_items_produced<F: Fn(&mut u32)>(&self, change: F) {
             self.signal_items_produced.update(change)
         }
-        pub(super) fn change_name<F: Fn(&mut Name) -> ()>(&self, change: F) {
+        pub(super) fn change_name<F: Fn(&mut Name)>(&self, change: F) {
             self.signal_name.update(change)
         }
-        pub(super) fn change_data<F: Fn(&mut Data) -> ()>(&self, change: F) {
+        pub(super) fn change_data<F: Fn(&mut Data)>(&self, change: F) {
             self.signal_data.update(change)
         }
     }
@@ -142,22 +142,22 @@ impl<Name: AsRef<str> + 'static, Data: BusinessData> business::Reactive<Name, Da
     pub fn get_data(&self) -> rsconnect::SignalReadGuard<'_, Data> {
         self.inner.get_data()
     }
-    pub fn change_item_price_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) {
+    pub fn change_item_price_dollar<F: Fn(&mut f32)>(&mut self, change: F) {
         self.inner.change_item_price_dollar(change)
     }
-    pub fn change_items_sold<F: Fn(&mut u32) -> ()>(&mut self, change: F) {
+    pub fn change_items_sold<F: Fn(&mut u32)>(&mut self, change: F) {
         self.inner.change_items_sold(change)
     }
-    pub fn change_item_cost_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) {
+    pub fn change_item_cost_dollar<F: Fn(&mut f32)>(&mut self, change: F) {
         self.inner.change_item_cost_dollar(change)
     }
-    pub fn change_items_produced<F: Fn(&mut u32) -> ()>(&mut self, change: F) {
+    pub fn change_items_produced<F: Fn(&mut u32)>(&mut self, change: F) {
         self.inner.change_items_produced(change)
     }
-    pub fn change_name<F: Fn(&mut Name) -> ()>(&mut self, change: F) {
+    pub fn change_name<F: Fn(&mut Name)>(&mut self, change: F) {
         self.inner.change_name(change)
     }
-    pub fn change_data<F: Fn(&mut Data) -> ()>(&mut self, change: F) {
+    pub fn change_data<F: Fn(&mut Data)>(&mut self, change: F) {
         self.inner.change_data(change)
     }
     // Public handle into this reactive's derived struct — the only way the
