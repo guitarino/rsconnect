@@ -744,4 +744,131 @@ mod reactive_derived_macro_tests {
 
         assert_eq!(canonical_items(&result), canonical_items(&expected));
     }
+
+    // ---- Bug demonstrations for the concerns raised at 0006 completion ----
+    // Each test asserts the DESIRED behavior and currently FAILS. They are
+    // #[ignore]d until the decisions are made; see project-management.
+
+    #[test]
+    #[ignore]
+    fn associated_type_binding_follows_trait_param_name() {
+        let attr = ReactiveDerivedAttr {
+            derived_module_name: parse_quote!(business_derived),
+            reactive_paths: vec![(
+                parse_quote!(business),
+                Some(parse_quote!(<Name: AsRef<str> + 'static, Data: BusinessData>)),
+                Some(parse_quote!(<Data::Address>)),
+            )],
+        };
+        let item: ItemTrait = parse_quote! {
+            pub(crate) trait BusinessDerived<Addr: ToString + PartialEq> {
+                fn address(&self) -> Addr {
+                    self.get_data().get_address()
+                }
+            }
+        };
+        let result = reactive_derived(attr, item).unwrap().to_string();
+        // Desired: the binding attached to Struct::new ties BusinessData's
+        // associated type `Address` to the trait's parameter `Addr`:
+        // `Data: BusinessData<Address = Addr>`. The generator currently
+        // derives both sides from the passed-arg path's last segment, so it
+        // emits `<Address = Address>` - `Address` is not in scope there
+        // (the parameter is `Addr`), so the generated code does not compile.
+        assert!(
+            canonical_items(&result)
+                .iter()
+                .any(|item| item.contains("BusinessData < Address = Addr >"))
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn passed_args_must_cover_every_type_param() {
+        let attr = ReactiveDerivedAttr {
+            derived_module_name: parse_quote!(business_derived),
+            reactive_paths: vec![(
+                parse_quote!(business),
+                Some(parse_quote!(<Name: AsRef<str> + 'static, Data: BusinessData>)),
+                Some(parse_quote!(<Data::Address>)),
+            )],
+        };
+        let item: ItemTrait = parse_quote! {
+            pub(crate) trait BusinessDerived<
+                Address: ToString + PartialEq,
+                Other: ToString + PartialEq,
+            > {
+                fn address(&self) -> Address {
+                    self.get_data().get_address()
+                }
+                fn other(&self) -> Other {
+                    unimplemented!()
+                }
+            }
+        };
+        let result = reactive_derived(attr, item);
+        // Desired: a clear macro error - the attr passes one argument for two
+        // type parameters, so `Other` cannot be instantiated in getter
+        // signatures. Currently the generator silently emits a bare `Other`,
+        // which fails to compile far away, inside macro expansion.
+        assert!(result.is_err());
+    }
+
+    #[test]
+    #[ignore]
+    fn every_reactive_path_gets_a_constructor() {
+        let attr = ReactiveDerivedAttr {
+            derived_module_name: parse_quote!(business_derived),
+            reactive_paths: vec![
+                (
+                    parse_quote!(business),
+                    Some(parse_quote!(<Name: AsRef<str> + 'static, Data: BusinessData>)),
+                    Some(parse_quote!(<Data::Address>)),
+                ),
+                (parse_quote!(sales), None, None),
+            ],
+        };
+        let item: ItemTrait = parse_quote! {
+            pub(crate) trait BusinessDerived {
+                fn revenue(&self) -> f32 {
+                    0.0
+                }
+            }
+        };
+        let result = reactive_derived(attr, item).unwrap().to_string();
+        // Desired: both paths are wired - the module can build its Struct
+        // from a `sales::Reactive` too. Currently `Struct::new` is emitted
+        // from the first path only; the second path's trait impls dangle
+        // without a constructor (the attr grammar accepts multiple paths).
+        assert_eq!(result.matches("pub fn new").count(), 2);
+    }
+
+    #[test]
+    #[ignore]
+    fn memoizable_return_types_need_partial_eq() {
+        let attr = ReactiveDerivedAttr {
+            derived_module_name: parse_quote!(business_derived),
+            reactive_paths: vec![(
+                parse_quote!(business),
+                Some(parse_quote!(<Name: AsRef<str> + 'static, Data: BusinessData>)),
+                Some(parse_quote!(<Data::Address>)),
+            )],
+        };
+        // Minimal bounds, mirroring the hand-written reference's public
+        // trait (test.rs declares `BusinessDerived<Address: ToString>`).
+        let item: ItemTrait = parse_quote! {
+            pub(crate) trait BusinessDerived<Address: ToString> {
+                fn address(&self) -> Address {
+                    self.get_data().get_address()
+                }
+            }
+        };
+        let result = reactive_derived(attr, item);
+        // Desired: a clear macro error - memoized outputs need
+        // `T: PartialEq + 'static` for dirty checks, and the generated
+        // `Struct<Address: ToString>` cannot build its memos. Currently the
+        // generator accepts it and the failure surfaces as trait-bound
+        // errors deep inside macro expansion. (Alternative resolution:
+        // document the bound as a user contract - then this test goes away.)
+        assert!(result.is_err());
+    }
 }
