@@ -147,12 +147,12 @@ name = "rsconnect"
 version = "0.1.0"
 dependencies = [
  "futures",
- "rsconnect-macros",
+ "rsconnect_macros",
  "samara-signals",
 ]
 
 [[package]]
-name = "rsconnect-macros"
+name = "rsconnect_macros"
 version = "0.1.0"
 dependencies = [
  "pretty_assertions",

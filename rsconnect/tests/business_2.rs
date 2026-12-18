@@ -1,4 +1,5 @@
-use rsconnect::{reactive, reactive_derived, run_action};
+use rsconnect::run_action;
+use rsconnect_macros::{reactive, reactive_derived};
 
 #[reactive(business, business_derived)]
 struct Business {

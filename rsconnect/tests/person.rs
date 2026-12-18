@@ -1,7 +1,7 @@
-use rsconnect::{reactive, reactive_derived};
+use rsconnect_macros::{reactive, reactive_derived};
 
 #[reactive(person, person_derived)]
-struct Person<Address: ToString> {
+struct Person<Address: ToString + 'static> {
     name: String,
     address: Address,
 }
@@ -11,7 +11,7 @@ trait PersonDerived {
     fn greeting(&self) -> String {
         format!(
             "Hello! My name is {} and my address is {}",
-            self.get_name(),
+            *self.get_name(),
             self.get_address().to_string()
         )
     }
@@ -25,7 +25,7 @@ fn person() {
     });
 
     assert_eq!(
-        b.get_greeting(),
+        *b.get_greeting(),
         "Hello! My name is John Snow and my address is The Wall"
     );
 
@@ -34,7 +34,7 @@ fn person() {
     });
 
     assert_eq!(
-        b.get_greeting(),
+        *b.get_greeting(),
         "Hello! My name is John Smith and my address is The Wall"
     );
 }

@@ -1,4 +1,4 @@
-use rsconnect::{reactive, reactive_derived};
+use rsconnect_macros::{reactive, reactive_derived};
 
 #[reactive(business, business_production, business_sales, business_derived)]
 struct Business {

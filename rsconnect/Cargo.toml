@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-rsconnect-macros = { path = "../rsconnect-macros", version = "0.1.0" }
+rsconnect_macros = { path = "../rsconnect_macros", version = "0.1.0" }
 # Pinned to guitarino's fork, branch `fix/thread-safety`, until the fix is
 # merged upstream; switch to the published crate once it lands.
 samara-signals = { git = "https://github.com/guitarino/samara", branch = "fix/thread-safety" }
