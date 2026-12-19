@@ -325,8 +325,6 @@ pub(crate) fn reactive_derived(
                 #[allow(private_bounds)]
                 pub fn new<Reactive: Calculation #trait_type_generics + rsconnect::ReactiveSource + 'static>(reactive: Reactive) -> Self {
                     #(#clone_lets)*
-                    // All memos are created inside a dedicated scope owned by
-                    // this Struct; Drop disposes it when the Struct is dropped.
                     let ((#(#signal_idents,)*) , scope) =
                         rsconnect::scope_with(move || {
                             (#(#memo_tuple_items,)*)
@@ -761,4 +759,3 @@ mod reactive_derived_macro_tests {
         assert_eq!(compact.matches("forsales::Reactive").count(), 3);
     }
 }
-

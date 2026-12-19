@@ -33,10 +33,4 @@ fn item_effects_work() {
     b.change_a(|a| *a = 200);
 
     assert_eq!(*l.borrow(), vec![300, 400]);
-
-    // No explicit effect.dispose() here on purpose: the effect holds the
-    // last strong reference to the reactive object past the end of the test,
-    // so its Drop would otherwise run during thread-local destruction. The
-    // rsconnect thread-exit cleanup (see src/dispose.rs) disposes the graph
-    // while the reactive system is still alive, so this stays panic-free.
 }

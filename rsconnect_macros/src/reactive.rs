@@ -1,9 +1,7 @@
 use crate::attr_reactive::ReactiveAttr;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{
-    Error, Field, ImplItemFn, ItemStruct, Result, parse_quote, spanned::Spanned,
-};
+use syn::{Error, Field, ImplItemFn, ItemStruct, Result, parse_quote, spanned::Spanned};
 
 pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<TokenStream> {
     let struct_name = &item_struct.ident;
@@ -112,9 +110,6 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
             }
             impl #struct_generics ReactiveData #passed_generics #where_clause {
                 pub(super) fn new(init: #struct_name #passed_generics) -> Self {
-                    // All signals are created inside a dedicated scope owned
-                    // by this ReactiveData; Drop disposes it when the last
-                    // Rc reference goes away.
                     let ((#(#signal_idents,)* #(#derived_idents,)*), scope) =
                         rsconnect::scope_with(move || {
                             (#(#init_signal_values,)* #(#init_derived_values,)*)
@@ -137,8 +132,6 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
             pub struct Reactive #struct_generics #where_clause {
                 pub(super) inner: std::rc::Rc<ReactiveData #passed_generics>,
             }
-            /// Opaque weak handle to a ReactiveData; used by derived memos so
-            /// the reactive graph never keeps the owning object alive.
             pub struct ReactiveWeak #struct_generics #where_clause {
                 inner: std::rc::Weak<ReactiveData #passed_generics>,
             }
@@ -309,8 +302,6 @@ mod reactive_macro_tests {
                 pub struct Reactive<Name: AsRef<str> + 'static, Data: BusinessData> {
                     pub(super) inner: std::rc::Rc<ReactiveData<Name, Data>>,
                 }
-                /// Opaque weak handle to a ReactiveData; used by derived memos so
-                /// the reactive graph never keeps the owning object alive.
                 pub struct ReactiveWeak<Name: AsRef<str> + 'static, Data: BusinessData> {
                     inner: std::rc::Weak<ReactiveData<Name, Data>>,
                 }
