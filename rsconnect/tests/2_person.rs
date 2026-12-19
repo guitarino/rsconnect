@@ -18,7 +18,7 @@ trait PersonDerived {
 }
 
 #[test]
-fn person() {
+fn person_name_change_updates_greeting() {
     let mut b = person::Reactive::new(Person {
         name: "John Snow".to_string(),
         address: "The Wall",
@@ -55,10 +55,7 @@ fn person_address_change_updates_greeting() {
 }
 
 #[test]
-fn person_with_owned_address() {
-    // The same reactive instantiated with a different `Address` type: the
-    // struct/trait generics propagate, and the memo works with an owned
-    // address instead of a `&'static str`.
+fn person_with_owned_address_works() {
     let mut b = person::Reactive::new(Person {
         name: "John Snow".to_string(),
         address: "The Wall".to_string(),
@@ -78,9 +75,7 @@ fn person_with_owned_address() {
 }
 
 #[test]
-fn person_greeting_stable_across_moves() {
-    // Stable identity: the greeting memo captures an `Rc` clone, so boxing
-    // and moving the reactive never invalidates the computation.
+fn person_greeting_is_stable_across_moves() {
     let b = person::Reactive::new(Person {
         name: "John Snow".to_string(),
         address: "The Wall",

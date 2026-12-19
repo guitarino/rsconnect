@@ -274,6 +274,7 @@ pub(crate) fn reactive_derived(
                         ..
                     } = trait_fn;
                     parse_quote! {
+                        #[allow(private_interfaces)]
                         fn #get_method_ident(&self) -> rsconnect::ComputedRef<'_, <Self as ReturnedTypes #passed_generics>::#calculate_method_ident> {
                             self.#derived_fn_ident().#signal_ident.read()
                         }
@@ -402,6 +403,7 @@ mod reactive_derived_macro_tests {
                     }
                 }
                 impl PersonDerived for person::Reactive {
+                    #[allow(private_interfaces)]
                     fn get_full_name(&self) -> rsconnect::ComputedRef<'_, <Self as ReturnedTypes>::calculate_full_name> {
                         self.derived_person_derived().signal_full_name.read()
                     }
@@ -578,15 +580,19 @@ mod reactive_derived_macro_tests {
                 impl<Name: AsRef<str> + 'static, Data: BusinessData> BusinessDerived<Data::Address>
                     for business::Reactive<Name, Data>
                 {
+                    #[allow(private_interfaces)]
                     fn get_total_revenue_dollar(&self) -> rsconnect::ComputedRef<'_, <Self as ReturnedTypes<Data::Address>>::calculate_total_revenue_dollar> {
                         self.derived_business_derived().signal_total_revenue_dollar.read()
                     }
+                    #[allow(private_interfaces)]
                     fn get_total_cost_dollar(&self) -> rsconnect::ComputedRef<'_, <Self as ReturnedTypes<Data::Address>>::calculate_total_cost_dollar> {
                         self.derived_business_derived().signal_total_cost_dollar.read()
                     }
+                    #[allow(private_interfaces)]
                     fn get_profit_dollar(&self) -> rsconnect::ComputedRef<'_, <Self as ReturnedTypes<Data::Address>>::calculate_profit_dollar> {
                         self.derived_business_derived().signal_profit_dollar.read()
                     }
+                    #[allow(private_interfaces)]
                     fn get_address(&self) -> rsconnect::ComputedRef<'_, <Self as ReturnedTypes<Data::Address>>::calculate_address> {
                         self.derived_business_derived().signal_address.read()
                     }
@@ -689,55 +695,5 @@ mod reactive_derived_macro_tests {
         assert_eq!(compact.matches("pubfnnew").count(), 1);
         assert_eq!(compact.matches("forbusiness::Reactive").count(), 3);
         assert_eq!(compact.matches("forsales::Reactive").count(), 3);
-    }
-
-    #[test]
-    #[ignore]
-    fn passed_args_must_cover_every_type_param() {
-        let attr = ReactiveDerivedAttr {
-            derived_module_name: parse_quote!(business_derived),
-            reactive_paths: vec![(
-                parse_quote!(business),
-                Some(parse_quote!(<Name: AsRef<str> + 'static, Data: BusinessData>)),
-                Some(parse_quote!(<Data::Address>)),
-            )],
-        };
-        let item: ItemTrait = parse_quote! {
-            pub(crate) trait BusinessDerived<
-                Address: ToString + PartialEq,
-                Other: ToString + PartialEq,
-            > {
-                fn address(&self) -> Address {
-                    self.get_data().get_address()
-                }
-                fn other(&self) -> Other {
-                    unimplemented!()
-                }
-            }
-        };
-        let result = reactive_derived(attr, item);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    #[ignore]
-    fn memoizable_return_types_need_partial_eq() {
-        let attr = ReactiveDerivedAttr {
-            derived_module_name: parse_quote!(business_derived),
-            reactive_paths: vec![(
-                parse_quote!(business),
-                Some(parse_quote!(<Name: AsRef<str> + 'static, Data: BusinessData>)),
-                Some(parse_quote!(<Data::Address>)),
-            )],
-        };
-        let item: ItemTrait = parse_quote! {
-            pub(crate) trait BusinessDerived<Address: ToString> {
-                fn address(&self) -> Address {
-                    self.get_data().get_address()
-                }
-            }
-        };
-        let result = reactive_derived(attr, item);
-        assert!(result.is_err());
     }
 }

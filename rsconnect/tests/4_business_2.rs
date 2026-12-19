@@ -45,7 +45,7 @@ trait BusinessDerived {
 }
 
 #[test]
-fn business() {
+fn nested_business_works() {
     let mut b = business::Reactive::new(Business {
         sales: business_sales::Reactive::new(BusinessSales {
             item_price_dollar: 20.0,
@@ -60,16 +60,10 @@ fn business() {
     assert_eq!(*b.get_profit_dollar(), 20.0);
     assert_eq!(*b.get_production().get_total_cost_dollar(), 100.0);
     assert_eq!(*b.get_sales().get_total_revenue_dollar(), 120.0);
-    // Nested field access (not derived): the parent exposes the children's
-    // reactives through field getters; the children's own field getters
-    // compose on top of them.
     assert_eq!(*b.get_sales().get_item_price_dollar(), 20.0);
     assert_eq!(*b.get_production().get_items_produced(), 10);
     assert_eq!(*b.get_tax(), 6.0);
 
-    // Nested mutations run inside an action: effects observe consistent
-    // state and flush once, even though the inner change_* mutates fields
-    // while the outer change_* is in progress.
     run_action(|| {
         b.change_sales(|business_sales| {
             business_sales.change_item_price_dollar(|val| *val = 30.0);

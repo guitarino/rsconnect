@@ -33,7 +33,7 @@ trait BusinessDerived {
 }
 
 #[test]
-fn business() {
+fn non_nested_business_works() {
     let mut b = business::Reactive::new(Business {
         item_cost_dollar: 10.0,
         item_price_dollar: 20.0,
