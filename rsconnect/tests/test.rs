@@ -1,5 +1,7 @@
 ////// THIS WILL BE IN MAIN DATA MODULE
 
+use rsconnect_macros::reactive_derived;
+
 pub trait BusinessData: 'static {
     // `ToString + PartialEq + 'static` are required because the address is
     // memo-backed (samara memos need `T: PartialEq + 'static` for dirty checks).
@@ -8,6 +10,15 @@ pub trait BusinessData: 'static {
     fn get_address(&self) -> Self::Address;
 }
 
+// #[reactive(business, business_derived -> <Data::Address>)]
+// pub struct Business<Name: AsRef<str> + 'static, Data: BusinessData> {
+//     pub item_price_dollar: f32,
+//     pub items_sold: u32,
+//     pub item_cost_dollar: f32,
+//     pub items_produced: u32,
+//     pub name: Name,
+//     pub data: Data,
+// }
 pub struct Business<Name: AsRef<str> + 'static, Data: BusinessData> {
     pub item_price_dollar: f32,
     pub items_sold: u32,
@@ -173,6 +184,12 @@ impl<Name: AsRef<str> + 'static, Data: BusinessData> business::Reactive<Name, Da
 
 ////// EVERYTHING BELOW WILL BE IN DERIVED MODULE
 
+// #[reactive_derived(business_derived, business -> <Name: AsRef<str> + 'static, Data: BusinessData> -> <Data::Address>)]
+// pub(crate) trait BusinessDerived<Addr: ToString + PartialEq + 'static> {
+//     fn address(&self) -> Addr {
+//         self.get_data().get_address()
+//     }
+// }
 pub(crate) trait BusinessDerived<Address: ToString> {
     fn get_total_revenue_dollar(&self) -> rsconnect::ComputedRef<'_, f32>;
     fn get_total_cost_dollar(&self) -> rsconnect::ComputedRef<'_, f32>;
@@ -183,7 +200,7 @@ pub(crate) trait BusinessDerived<Address: ToString> {
 pub(crate) mod business_derived {
     use super::*;
 
-    pub struct Struct<Address: ToString + PartialEq> {
+    pub struct Struct<Address: ToString + PartialEq + 'static> {
         signal_total_revenue_dollar: rsconnect::Computed<f32>,
         signal_total_cost_dollar: rsconnect::Computed<f32>,
         signal_profit_dollar: rsconnect::Computed<f32>,
@@ -198,9 +215,8 @@ pub(crate) mod business_derived {
         // `Calculation` trait on `business::Reactive`, using only that type's
         // public API — nothing from the main module's internals is named
         // here, so this file splits out cleanly. Bodies run verbatim.
-        pub fn new<Name: AsRef<str> + 'static, Data: BusinessData<Address = Address>>(
-            reactive: business::Reactive<Name, Data>,
-        ) -> Self {
+        #[allow(private_bounds)]
+        pub fn new<T: Clone + Calculation<Address> + 'static>(reactive: T) -> Self {
             let reactive_total_revenue_dollar = reactive.clone();
             let reactive_total_cost_dollar = reactive.clone();
             let reactive_profit_dollar = reactive.clone();
