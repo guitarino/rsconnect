@@ -15,7 +15,7 @@ trait ItemDerived {
 }
 
 #[test]
-fn person_name_change_updates_greeting() {
+fn item_effects_work() {
     let mut b = item::Reactive::new(Item { a: 100, b: 200 });
 
     let l = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
