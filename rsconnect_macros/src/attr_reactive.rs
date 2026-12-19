@@ -3,8 +3,6 @@ use syn::{
     parse::{End, Parse, ParseStream},
 };
 
-// Fields are consumed by the #[reactive] generator (task 0004); the lib
-// target constructs but never reads them until that lands.
 #[allow(dead_code)]
 pub(crate) struct ReactiveAttr {
     pub(crate) module_name: Ident,

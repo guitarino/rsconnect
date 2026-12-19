@@ -101,12 +101,10 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
         #item_struct
         #visibility mod #module_name {
             use super::*;
-            #(#struct_attributes)*
             pub(super) struct ReactiveData #struct_generics #where_clause {
                 #(#signal_fields,)*
                 #(#derived_fields,)*
             }
-            #(#struct_attributes)*
             impl #struct_generics ReactiveData #passed_generics #where_clause {
                 pub(super) fn new(init: #struct_name #passed_generics) -> Self {
                     Self {

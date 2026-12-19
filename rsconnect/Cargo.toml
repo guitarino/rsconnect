@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 # Pinned to guitarino's fork, branch `fix/thread-safety`, until the fix is
 # merged upstream; switch to the published crate once it lands.
-samara-signals = { git = "https://github.com/guitarino/samara", branch = "fix/thread-safety" }
+samara-signals = "0.2.1"
 
 [dev-dependencies]
 futures = "0.3"

@@ -3,8 +3,6 @@ use syn::{
     parse::{End, Parse, ParseStream},
 };
 
-// Fields are consumed by the #[reactive_derived] generator (tasks 0005/0006);
-// the lib target constructs but never reads them until that lands.
 #[allow(dead_code)]
 pub(crate) struct ReactiveDerivedAttr {
     pub(crate) derived_module_name: Ident,
@@ -85,8 +83,6 @@ mod attr_reactive_derived_tests {
 
     #[test]
     fn single_brackets_parse_as_parent_generics() {
-        // Old-code behavior: a single <...> after the first -> is parsed as
-        // the parent-generics slot; the passed-generics slot needs its own ->.
         let attr: ReactiveDerivedAttr = parse_str("business_derived, business -> <Name>").unwrap();
         assert!(attr.reactive_paths[0].1.is_some());
         assert!(attr.reactive_paths[0].2.is_none());
@@ -94,8 +90,6 @@ mod attr_reactive_derived_tests {
 
     #[test]
     fn single_brackets_that_are_not_generics_is_an_error() {
-        // <Data::Address> is not a valid generic parameter list, so the
-        // single-bracket form rejects it (old-code behavior, mirrored).
         assert!(
             parse_str::<ReactiveDerivedAttr>("business_derived, business -> <Data::Address>")
                 .is_err()

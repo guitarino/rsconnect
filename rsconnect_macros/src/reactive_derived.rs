@@ -654,7 +654,6 @@ mod reactive_derived_macro_tests {
             vec!["'a", "'b", "Address", "Name", "N"]
         );
 
-        // The common case: the trait's type params ahead of the reactive's.
         let trait_params: Generics = parse_quote! { <Address> };
         let reactive_params: Generics = parse_quote! { <Name: AsRef<str>, Data: BusinessData> };
         assert_eq!(
@@ -684,9 +683,6 @@ mod reactive_derived_macro_tests {
             }
         };
         let result = reactive_derived(attr, item).unwrap().to_string();
-        // Whitespace-insensitive counts: each path gets its three impls
-        // (ReturnedTypes, Calculation, BusinessDerived), served by the one
-        // generic constructor.
         let compact: String = canonical_items(&result)
             .join(" ")
             .chars()

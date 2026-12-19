@@ -163,8 +163,9 @@ dependencies = [
 
 [[package]]
 name = "samara-signals"
-version = "0.2.0"
-source = "git+https://github.com/guitarino/samara?branch=fix%2Fthread-safety#bab017710acc73c752d4b24529a318a5aab4842e"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40790daf0de60163d33e0658ea48ae945170f8808fb5e28407d75ae0e9eed074"
 dependencies = [
  "futures-channel",
  "futures-core",
