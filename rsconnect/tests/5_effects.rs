@@ -1,5 +1,9 @@
 use rsconnect::{count, effect, on_cleanup, scope};
 use rsconnect_macros::{reactive, reactive_derived};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 #[reactive(item, item_derived)]
 struct Item {
@@ -18,7 +22,7 @@ trait ItemDerived {
 fn item_effects_work() {
     let mut b = item::Reactive::new(Item { a: 100, b: 200 });
 
-    let l = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let l = Rc::new(RefCell::new(Vec::new()));
 
     effect({
         let b = b.clone();
@@ -39,7 +43,7 @@ fn item_effects_work() {
 fn disposed_effect_handle_stops_firing() {
     let mut b = item::Reactive::new(Item { a: 100, b: 200 });
 
-    let l = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let l = Rc::new(RefCell::new(Vec::new()));
 
     let eff = effect({
         let b = b.clone();
@@ -61,7 +65,7 @@ fn disposed_effect_handle_stops_firing() {
 fn effect_in_user_scope_stops_on_scope_dispose() {
     let mut b = item::Reactive::new(Item { a: 100, b: 200 });
 
-    let l = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let l = Rc::new(RefCell::new(Vec::new()));
 
     // The effect is created while the user scope is current, so the scope
     // owns it: disposing the scope disposes the effect.
@@ -95,7 +99,7 @@ fn effect_in_user_scope_stops_on_scope_dispose() {
 fn nested_user_scopes_dispose_effects_together() {
     let mut b = item::Reactive::new(Item { a: 100, b: 200 });
 
-    let l = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let l = Rc::new(RefCell::new(Vec::new()));
 
     let outer = scope({
         let b = b.clone();
@@ -133,7 +137,7 @@ fn nested_user_scopes_dispose_effects_together() {
 #[test]
 fn reactive_and_effect_created_in_user_scope_clean_up_together() {
     let baseline = count();
-    let l = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let l = Rc::new(RefCell::new(Vec::new()));
 
     let scope_handle = scope({
         let l = l.clone();
@@ -172,8 +176,8 @@ fn reactive_and_effect_created_in_user_scope_clean_up_together() {
 fn effects_recreated_per_run_do_not_accumulate() {
     let mut b = item::Reactive::new(Item { a: 100, b: 200 });
 
-    let l = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+    let l = Rc::new(RefCell::new(Vec::new()));
+    let runs = Rc::new(Cell::new(0));
 
     // The outer effect tracks `a` and recreates an inner effect on every
     // run; the inner effect from the previous run is disposed, so each
@@ -205,7 +209,7 @@ fn effects_recreated_per_run_do_not_accumulate() {
 
 #[test]
 fn on_cleanup_callbacks_run_lifo_on_scope_dispose() {
-    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = Rc::new(RefCell::new(Vec::new()));
 
     let scope_handle = scope({
         let log = log.clone();
@@ -237,7 +241,7 @@ fn on_cleanup_callbacks_run_lifo_on_scope_dispose() {
 fn on_cleanup_in_effect_runs_on_rebuild_and_dispose() {
     let mut b = item::Reactive::new(Item { a: 100, b: 200 });
 
-    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = Rc::new(RefCell::new(Vec::new()));
 
     let eff = effect({
         let b = b.clone();
@@ -271,7 +275,7 @@ fn on_cleanup_in_effect_runs_on_rebuild_and_dispose() {
 
 #[test]
 fn nested_on_cleanup_runs_deepest_first() {
-    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = Rc::new(RefCell::new(Vec::new()));
 
     let scope_handle = scope({
         let log = log.clone();
@@ -320,7 +324,7 @@ fn nested_on_cleanup_runs_deepest_first() {
 fn disposing_outer_effect_disposes_nested_effect() {
     let mut b = item::Reactive::new(Item { a: 100, b: 200 });
 
-    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = Rc::new(RefCell::new(Vec::new()));
 
     // The outer effect tracks `a` and creates an inner effect observing the
     // derived value; the inner effect registers a cleanup callback.
