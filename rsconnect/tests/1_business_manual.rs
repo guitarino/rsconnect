@@ -129,22 +129,20 @@ mod business_file {
                 self.inner.upgrade().map(|inner| Reactive { inner })
             }
         }
-    }
-
-    impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::ReactiveSource for business::Reactive<Name, Data> {
-        type Weak = business::ReactiveWeak<Name, Data>;
-        fn downgrade(&self) -> Self::Weak {
-            business::Reactive::downgrade(self)
+        impl<Name: AsRef<str> + 'static, Data: BusinessData> Clone for Reactive<Name, Data> {
+            fn clone(&self) -> Self {
+                Self {
+                    inner: std::rc::Rc::clone(&self.inner),
+                }
+            }
         }
-        fn from_weak(weak: &Self::Weak) -> Option<Self> {
-            business::ReactiveWeak::upgrade(weak)
-        }
-    }
-
-    impl<Name: AsRef<str> + 'static, Data: BusinessData> Clone for business::Reactive<Name, Data> {
-        fn clone(&self) -> Self {
-            Self {
-                inner: std::rc::Rc::clone(&self.inner),
+        impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::ReactiveSource for Reactive<Name, Data> {
+            type Weak = ReactiveWeak<Name, Data>;
+            fn downgrade(&self) -> Self::Weak {
+                Reactive::downgrade(self)
+            }
+            fn from_weak(weak: &Self::Weak) -> Option<Self> {
+                ReactiveWeak::upgrade(weak)
             }
         }
     }

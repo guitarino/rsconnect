@@ -154,20 +154,20 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
                     self.inner.upgrade().map(|inner| Reactive { inner })
                 }
             }
-        }
-        impl #struct_generics rsconnect::ReactiveSource for #module_name::Reactive #passed_generics #where_clause {
-            type Weak = #module_name::ReactiveWeak #passed_generics;
-            fn downgrade(&self) -> Self::Weak {
-                #module_name::Reactive::downgrade(self)
+            impl #struct_generics Clone for Reactive #passed_generics #where_clause {
+                fn clone(&self) -> Self {
+                    Self {
+                        inner: std::rc::Rc::clone(&self.inner),
+                    }
+                }
             }
-            fn from_weak(weak: &Self::Weak) -> Option<Self> {
-                #module_name::ReactiveWeak::upgrade(weak)
-            }
-        }
-        impl #struct_generics Clone for #module_name::Reactive #passed_generics #where_clause {
-            fn clone(&self) -> Self {
-                Self {
-                    inner: std::rc::Rc::clone(&self.inner),
+            impl #struct_generics rsconnect::ReactiveSource for Reactive #passed_generics #where_clause {
+                type Weak = ReactiveWeak #passed_generics;
+                fn downgrade(&self) -> Self::Weak {
+                    Reactive::downgrade(self)
+                }
+                fn from_weak(weak: &Self::Weak) -> Option<Self> {
+                    ReactiveWeak::upgrade(weak)
                 }
             }
         }
@@ -326,20 +326,20 @@ mod reactive_macro_tests {
                         self.inner.upgrade().map(|inner| Reactive { inner })
                     }
                 }
-            }
-            impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::ReactiveSource for business::Reactive<Name, Data> {
-                type Weak = business::ReactiveWeak<Name, Data>;
-                fn downgrade(&self) -> Self::Weak {
-                    business::Reactive::downgrade(self)
+                impl<Name: AsRef<str> + 'static, Data: BusinessData> Clone for Reactive<Name, Data> {
+                    fn clone(&self) -> Self {
+                        Self {
+                            inner: std::rc::Rc::clone(&self.inner),
+                        }
+                    }
                 }
-                fn from_weak(weak: &Self::Weak) -> Option<Self> {
-                    business::ReactiveWeak::upgrade(weak)
-                }
-            }
-            impl<Name: AsRef<str> + 'static, Data: BusinessData> Clone for business::Reactive<Name, Data> {
-                fn clone(&self) -> Self {
-                    Self {
-                        inner: std::rc::Rc::clone(&self.inner),
+                impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::ReactiveSource for Reactive<Name, Data> {
+                    type Weak = ReactiveWeak<Name, Data>;
+                    fn downgrade(&self) -> Self::Weak {
+                        Reactive::downgrade(self)
+                    }
+                    fn from_weak(weak: &Self::Weak) -> Option<Self> {
+                        ReactiveWeak::upgrade(weak)
                     }
                 }
             }
