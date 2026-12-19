@@ -5,7 +5,7 @@ mod parent_1 {
     use super::shared_derived;
     use rsconnect_macros::reactive;
 
-    #[reactive(item_1, super::shared_derived::item_derived)]
+    #[reactive(item_1, shared_derived::item_derived)]
     pub struct Item1 {
         pub a: i32,
         pub b: i32,
