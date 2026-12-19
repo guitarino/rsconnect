@@ -28,6 +28,7 @@ mod business_file {
     pub mod business {
         use super::*;
         pub(super) struct ReactiveData<Name: AsRef<str> + 'static, Data: BusinessData> {
+            scope: rsconnect::Scope,
             signal_item_price_dollar: rsconnect::Signal<f32>,
             signal_items_sold: rsconnect::Signal<u32>,
             signal_item_cost_dollar: rsconnect::Signal<f32>,
@@ -39,14 +40,28 @@ mod business_file {
         }
         impl<Name: AsRef<str> + 'static, Data: BusinessData> ReactiveData<Name, Data> {
             pub(super) fn new(init: Business<Name, Data>) -> Self {
+                // All signals are created inside a dedicated scope owned by
+                // this ReactiveData; Drop disposes it when the last Rc ref
+                // goes away.
+                let ((signal_item_price_dollar, signal_items_sold, signal_item_cost_dollar, signal_items_produced, signal_name, signal_data, derived_business_derived), scope) =
+                    rsconnect::scope_with(move || (
+                        rsconnect::signal(init.item_price_dollar),
+                        rsconnect::signal(init.items_sold),
+                        rsconnect::signal(init.item_cost_dollar),
+                        rsconnect::signal(init.items_produced),
+                        rsconnect::signal(init.name),
+                        rsconnect::signal(init.data),
+                        std::cell::OnceCell::new(),
+                    ));
                 Self {
-                    signal_item_price_dollar: rsconnect::signal(init.item_price_dollar),
-                    signal_items_sold: rsconnect::signal(init.items_sold),
-                    signal_item_cost_dollar: rsconnect::signal(init.item_cost_dollar),
-                    signal_items_produced: rsconnect::signal(init.items_produced),
-                    signal_name: rsconnect::signal(init.name),
-                    signal_data: rsconnect::signal(init.data),
-                    derived_business_derived: std::cell::OnceCell::new(),
+                    scope,
+                    signal_item_price_dollar,
+                    signal_items_sold,
+                    signal_item_cost_dollar,
+                    signal_items_produced,
+                    signal_name,
+                    signal_data,
+                    derived_business_derived,
                 }
             }
             pub(super) fn get_item_price_dollar(&self) -> rsconnect::SignalReadGuard<'_, f32> {
@@ -86,8 +101,43 @@ mod business_file {
                 self.signal_data.update(change)
             }
         }
+        impl<Name: AsRef<str> + 'static, Data: BusinessData> Drop for ReactiveData<Name, Data> {
+            fn drop(&mut self) {
+                self.scope.dispose();
+            }
+        }
         pub struct Reactive<Name: AsRef<str> + 'static, Data: BusinessData> {
             pub(super) inner: std::rc::Rc<ReactiveData<Name, Data>>,
+        }
+
+        /// Opaque weak handle to a ReactiveData; used by derived memos so the
+        /// reactive graph never keeps the owning object alive.
+        pub struct ReactiveWeak<Name: AsRef<str> + 'static, Data: BusinessData> {
+            inner: std::rc::Weak<ReactiveData<Name, Data>>,
+        }
+
+        impl<Name: AsRef<str> + 'static, Data: BusinessData> Reactive<Name, Data> {
+            pub fn downgrade(&self) -> ReactiveWeak<Name, Data> {
+                ReactiveWeak {
+                    inner: std::rc::Rc::downgrade(&self.inner),
+                }
+            }
+        }
+
+        impl<Name: AsRef<str> + 'static, Data: BusinessData> ReactiveWeak<Name, Data> {
+            pub fn upgrade(&self) -> Option<Reactive<Name, Data>> {
+                self.inner.upgrade().map(|inner| Reactive { inner })
+            }
+        }
+    }
+
+    impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::ReactiveSource for business::Reactive<Name, Data> {
+        type Weak = business::ReactiveWeak<Name, Data>;
+        fn downgrade(&self) -> Self::Weak {
+            business::Reactive::downgrade(self)
+        }
+        fn from_weak(weak: &Self::Weak) -> Option<Self> {
+            business::ReactiveWeak::upgrade(weak)
         }
     }
 
@@ -192,6 +242,7 @@ mod business_derived_file {
         use super::*;
 
         pub struct Struct<Address: ToString + PartialEq + 'static> {
+            scope: rsconnect::Scope,
             signal_total_revenue_dollar: rsconnect::Computed<f32>,
             signal_total_cost_dollar: rsconnect::Computed<f32>,
             signal_profit_dollar: rsconnect::Computed<f32>,
@@ -200,25 +251,56 @@ mod business_derived_file {
 
         impl<Address: ToString + PartialEq + 'static> Struct<Address> {
             #[allow(private_bounds)]
-            pub fn new<Reactive: Clone + Calculation<Address> + 'static>(
+            pub fn new<Reactive: Calculation<Address> + rsconnect::ReactiveSource + 'static>(
                 reactive: Reactive,
             ) -> Self {
-                let reactive_total_revenue_dollar = reactive.clone();
-                let reactive_total_cost_dollar = reactive.clone();
-                let reactive_profit_dollar = reactive.clone();
-                let reactive_address = reactive.clone();
+                // Memos capture WEAK handles: the reactive graph must never
+                // keep the owning ReactiveData alive, otherwise it could only
+                // be dropped during thread-local destruction.
+                let reactive_total_revenue_dollar = reactive.downgrade();
+                let reactive_total_cost_dollar = reactive.downgrade();
+                let reactive_profit_dollar = reactive.downgrade();
+                let reactive_address = reactive.downgrade();
+                // All memos are created inside a dedicated scope owned by
+                // this Struct; Drop disposes it when the Struct is dropped.
+                let ((signal_total_revenue_dollar, signal_total_cost_dollar, signal_profit_dollar, signal_address), scope) =
+                    rsconnect::scope_with(move || {
+                        (
+                            rsconnect::memo(move || {
+                                <Reactive as rsconnect::ReactiveSource>::from_weak(&reactive_total_revenue_dollar)
+                                    .expect("reactive object outlives its derived memos")
+                                    .calculate_total_revenue_dollar()
+                            }),
+                            rsconnect::memo(move || {
+                                <Reactive as rsconnect::ReactiveSource>::from_weak(&reactive_total_cost_dollar)
+                                    .expect("reactive object outlives its derived memos")
+                                    .calculate_total_cost_dollar()
+                            }),
+                            rsconnect::memo(move || {
+                                <Reactive as rsconnect::ReactiveSource>::from_weak(&reactive_profit_dollar)
+                                    .expect("reactive object outlives its derived memos")
+                                    .calculate_profit_dollar()
+                            }),
+                            rsconnect::memo(move || {
+                                <Reactive as rsconnect::ReactiveSource>::from_weak(&reactive_address)
+                                    .expect("reactive object outlives its derived memos")
+                                    .calculate_address()
+                            }),
+                        )
+                    });
                 Self {
-                    signal_total_revenue_dollar: rsconnect::memo(move || {
-                        reactive_total_revenue_dollar.calculate_total_revenue_dollar()
-                    }),
-                    signal_total_cost_dollar: rsconnect::memo(move || {
-                        reactive_total_cost_dollar.calculate_total_cost_dollar()
-                    }),
-                    signal_profit_dollar: rsconnect::memo(move || {
-                        reactive_profit_dollar.calculate_profit_dollar()
-                    }),
-                    signal_address: rsconnect::memo(move || reactive_address.calculate_address()),
+                    scope,
+                    signal_total_revenue_dollar,
+                    signal_total_cost_dollar,
+                    signal_profit_dollar,
+                    signal_address,
                 }
+            }
+        }
+
+        impl<Address: ToString + PartialEq + 'static> Drop for Struct<Address> {
+            fn drop(&mut self) {
+                self.scope.dispose();
             }
         }
 
@@ -340,6 +422,7 @@ mod test {
 
     #[test]
     fn manual_business_works() {
+        let baseline = rsconnect::count();
         let mut b = business::Reactive::new(Business {
             item_cost_dollar: 10.0,
             item_price_dollar: 20.0,
@@ -395,5 +478,10 @@ mod test {
         b.change_data(|data| data.unit = 200);
 
         assert_eq!(*b.get_address(), "200 main st");
+
+        // b (and its derived Struct) drop at the end of this scope; the
+        // Drop impls dispose both scopes, so the graph returns to baseline.
+        drop(b);
+        assert_eq!(rsconnect::count(), baseline);
     }
 }

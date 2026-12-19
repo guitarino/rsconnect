@@ -14,7 +14,7 @@
 //! - [`signal::Signal`] and guards, [`signal::signal`]
 //! - [`computed::Computed`], [`computed::memo`], [`computed::computed`]
 //! - [`effect::Effect`], [`effect::effect`], batching, [`effect::run_action`], [`effect::untrack`], …
-//! - [`scope::Scope`], [`scope::scope`], [`scope::scoped`], …
+//! - [`scope::Scope`], [`scope::scope`], [`scope::scope_with`], [`scope::scoped`], …
 //! - [`future::Resource`], [`future::resource`], [`future::spawn`], …
 //! - [`provide_context`], [`use_context`], [`has_context`], [`has_local_context`]
 //! - [`NodeKey`], [`LinkKey`], [`Location`]
@@ -23,8 +23,10 @@
 
 mod computed;
 mod context;
+mod dispose;
 mod effect;
 mod future;
+mod reactive_source;
 mod scope;
 mod signal;
 mod types;
@@ -36,7 +38,8 @@ pub use effect::{
     on_cleanup, run_action, serialize, start_batch, trigger, untrack,
 };
 pub use future::{Resource, join, poll, resource, spawn};
-pub use scope::{Scope, cleanup, current_scope, root_scope, scope, scoped};
+pub use reactive_source::ReactiveSource;
+pub use scope::{Scope, cleanup, current_scope, root_scope, scope, scope_with, scoped};
 pub use signal::{Signal, SignalReadGuard, SignalWriteGuard, signal};
 pub use types::{LinkKey, Location, NodeKey};
 
@@ -205,6 +208,46 @@ mod tests {
         assert!(!disposed.get());
         scope_handle.dispose();
         assert!(disposed.get());
+    }
+
+    #[test]
+    fn nested_dispose_during_purge_is_deferred() {
+        // A signal value owns a scope-disposing Drop (like a nested reactive
+        // struct inside a signal). Disposing the outer scope drops the value
+        // mid-purge; the nested dispose must be deferred, not re-enter samara.
+        let baseline = count();
+        let inner = scope(|| {
+            let _s = signal(1);
+        });
+        struct Disposer(scope::Scope);
+        impl Drop for Disposer {
+            fn drop(&mut self) {
+                self.0.dispose();
+            }
+        }
+        let outer = scope(move || {
+            let _holder = signal(Disposer(inner));
+        });
+        outer.dispose();
+        assert_eq!(count(), baseline);
+    }
+
+    #[test]
+    fn thread_exit_cleans_up_undisposed_graph() {
+        // The thread-exit cleanup (dispose.rs) runs while the reactive system
+        // is still alive, so even an undisposed scope's on_cleanup callback
+        // fires when its thread ends.
+        static CLEANUPS: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+        std::thread::spawn(|| {
+            scope(|| {
+                let _s = signal(1);
+                on_cleanup(|| *CLEANUPS.lock().unwrap() += 1);
+            });
+            // Scope never disposed explicitly; thread exit must clean it up.
+        })
+        .join()
+        .ok();
+        assert_eq!(*CLEANUPS.lock().unwrap(), 1);
     }
 
     #[test]

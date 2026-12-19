@@ -202,19 +202,27 @@ pub(crate) fn reactive_derived(
         .map(|trait_fn| {
             let reactive_ident = format_ident!("reactive_{}", trait_fn.method_ident);
             quote! {
-                let #reactive_ident = reactive.clone();
+                let #reactive_ident = reactive.downgrade();
             }
         })
         .collect();
 
-    let memo_fields: Vec<TokenStream> = trait_fns
+    let signal_idents: Vec<&Ident> = trait_fns
+        .iter()
+        .map(|trait_fn| &trait_fn.signal_ident)
+        .collect();
+
+    let memo_tuple_items: Vec<TokenStream> = trait_fns
         .iter()
         .map(|trait_fn| {
-            let signal_ident = &trait_fn.signal_ident;
             let reactive_ident = format_ident!("reactive_{}", trait_fn.method_ident);
             let calculate_method_ident = &trait_fn.calculate_method_ident;
             quote! {
-                #signal_ident: rsconnect::memo(move || #reactive_ident.#calculate_method_ident())
+                rsconnect::memo(move || {
+                    <Reactive as rsconnect::ReactiveSource>::from_weak(&#reactive_ident)
+                        .expect("reactive object outlives its derived memos")
+                        .#calculate_method_ident()
+                })
             }
         })
         .collect();
@@ -310,15 +318,28 @@ pub(crate) fn reactive_derived(
             use super::*;
             #(#trait_attributes)*
             pub struct Struct #trait_generics #where_clause {
+                scope: rsconnect::Scope,
                 #(#signal_fields,)*
             }
             impl #struct_impl_generics Struct #struct_passed_generics {
                 #[allow(private_bounds)]
-                pub fn new<Reactive: Clone + Calculation #trait_type_generics + 'static>(reactive: Reactive) -> Self {
+                pub fn new<Reactive: Calculation #trait_type_generics + rsconnect::ReactiveSource + 'static>(reactive: Reactive) -> Self {
                     #(#clone_lets)*
+                    // All memos are created inside a dedicated scope owned by
+                    // this Struct; Drop disposes it when the Struct is dropped.
+                    let ((#(#signal_idents,)*) , scope) =
+                        rsconnect::scope_with(move || {
+                            (#(#memo_tuple_items,)*)
+                        });
                     Self {
-                        #(#memo_fields,)*
+                        scope,
+                        #(#signal_idents,)*
                     }
+                }
+            }
+            impl #trait_generics Drop for Struct #struct_passed_generics #where_clause {
+                fn drop(&mut self) {
+                    self.scope.dispose();
                 }
             }
             trait Calculation #trait_generics #where_clause {
@@ -376,15 +397,30 @@ mod reactive_derived_macro_tests {
             pub(crate) mod person_derived {
                 use super::*;
                 pub struct Struct {
+                    scope: rsconnect::Scope,
                     signal_full_name: rsconnect::Computed<String>,
                 }
                 impl Struct {
                     #[allow(private_bounds)]
-                    pub fn new<Reactive: Clone + Calculation + 'static>(reactive: Reactive) -> Self {
-                        let reactive_full_name = reactive.clone();
+                    pub fn new<Reactive: Calculation + rsconnect::ReactiveSource + 'static>(reactive: Reactive) -> Self {
+                        let reactive_full_name = reactive.downgrade();
+                        let ((signal_full_name,) , scope) =
+                            rsconnect::scope_with(move || {
+                                (rsconnect::memo(move || {
+                                    <Reactive as rsconnect::ReactiveSource>::from_weak(&reactive_full_name)
+                                        .expect("reactive object outlives its derived memos")
+                                        .calculate_full_name()
+                                }),)
+                            });
                         Self {
-                            signal_full_name: rsconnect::memo(move || reactive_full_name.calculate_full_name()),
+                            scope,
+                            signal_full_name,
                         }
+                    }
+                }
+                impl Drop for Struct {
+                    fn drop(&mut self) {
+                        self.scope.dispose();
                     }
                 }
                 trait Calculation {
@@ -520,6 +556,7 @@ mod reactive_derived_macro_tests {
             pub(crate) mod business_derived {
                 use super::*;
                 pub struct Struct<Address: ToString + PartialEq + 'static> {
+                    scope: rsconnect::Scope,
                     signal_total_revenue_dollar: rsconnect::Computed<f32>,
                     signal_total_cost_dollar: rsconnect::Computed<f32>,
                     signal_profit_dollar: rsconnect::Computed<f32>,
@@ -527,17 +564,48 @@ mod reactive_derived_macro_tests {
                 }
                 impl<Address: ToString + PartialEq + 'static> Struct<Address> {
                     #[allow(private_bounds)]
-                    pub fn new<Reactive: Clone + Calculation<Address> + 'static>(reactive: Reactive) -> Self {
-                        let reactive_total_revenue_dollar = reactive.clone();
-                        let reactive_total_cost_dollar = reactive.clone();
-                        let reactive_profit_dollar = reactive.clone();
-                        let reactive_address = reactive.clone();
+                    pub fn new<Reactive: Calculation<Address> + rsconnect::ReactiveSource + 'static>(reactive: Reactive) -> Self {
+                        let reactive_total_revenue_dollar = reactive.downgrade();
+                        let reactive_total_cost_dollar = reactive.downgrade();
+                        let reactive_profit_dollar = reactive.downgrade();
+                        let reactive_address = reactive.downgrade();
+                        let ((signal_total_revenue_dollar, signal_total_cost_dollar, signal_profit_dollar, signal_address,) , scope) =
+                            rsconnect::scope_with(move || {
+                                (
+                                    rsconnect::memo(move || {
+                                        <Reactive as rsconnect::ReactiveSource>::from_weak(&reactive_total_revenue_dollar)
+                                            .expect("reactive object outlives its derived memos")
+                                            .calculate_total_revenue_dollar()
+                                    }),
+                                    rsconnect::memo(move || {
+                                        <Reactive as rsconnect::ReactiveSource>::from_weak(&reactive_total_cost_dollar)
+                                            .expect("reactive object outlives its derived memos")
+                                            .calculate_total_cost_dollar()
+                                    }),
+                                    rsconnect::memo(move || {
+                                        <Reactive as rsconnect::ReactiveSource>::from_weak(&reactive_profit_dollar)
+                                            .expect("reactive object outlives its derived memos")
+                                            .calculate_profit_dollar()
+                                    }),
+                                    rsconnect::memo(move || {
+                                        <Reactive as rsconnect::ReactiveSource>::from_weak(&reactive_address)
+                                            .expect("reactive object outlives its derived memos")
+                                            .calculate_address()
+                                    }),
+                                )
+                            });
                         Self {
-                            signal_total_revenue_dollar: rsconnect::memo(move || reactive_total_revenue_dollar.calculate_total_revenue_dollar()),
-                            signal_total_cost_dollar: rsconnect::memo(move || reactive_total_cost_dollar.calculate_total_cost_dollar()),
-                            signal_profit_dollar: rsconnect::memo(move || reactive_profit_dollar.calculate_profit_dollar()),
-                            signal_address: rsconnect::memo(move || reactive_address.calculate_address()),
+                            scope,
+                            signal_total_revenue_dollar,
+                            signal_total_cost_dollar,
+                            signal_profit_dollar,
+                            signal_address,
                         }
+                    }
+                }
+                impl<Address: ToString + PartialEq + 'static> Drop for Struct<Address> {
+                    fn drop(&mut self) {
+                        self.scope.dispose();
                     }
                 }
                 trait Calculation<Address: ToString + PartialEq + 'static> {
@@ -693,3 +761,4 @@ mod reactive_derived_macro_tests {
         assert_eq!(compact.matches("forsales::Reactive").count(), 3);
     }
 }
+

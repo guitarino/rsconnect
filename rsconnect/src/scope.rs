@@ -29,11 +29,12 @@ impl Scope {
     }
 
     pub fn run<F: FnOnce() + 'static>(f: F, caller: Location) -> Self {
+        crate::dispose::note_thread_usage();
         Self::from_inner(samara_signals::Scope::run(f, caller))
     }
 
     pub fn dispose(&self) {
-        self.inner.dispose();
+        crate::dispose::dispose_node(self.inner.key());
     }
 }
 
@@ -89,7 +90,29 @@ pub fn root_scope() -> Scope {
 /// during `f` is owned by the returned scope.
 #[track_caller]
 pub fn scope<F: FnOnce() + 'static>(f: F) -> Scope {
+    crate::dispose::note_thread_usage();
     Scope::from_inner(samara_signals::scope(f))
+}
+
+/// Like [`scope`], but returns the result of `f` together with the new
+/// scope, so values created inside can be handed back to the caller.
+///
+/// `f` runs exactly once, synchronously, inside the new scope; everything
+/// it creates (signals, computeds, effects, nested scopes) is owned by the
+/// returned [`Scope`] and disposed by [`Scope::dispose`].
+#[track_caller]
+pub fn scope_with<T: 'static, F: FnOnce() -> T + 'static>(f: F) -> (T, Scope) {
+    crate::dispose::note_thread_usage();
+    let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let inner = std::rc::Rc::clone(&holder);
+    let scope = Scope::from_inner(samara_signals::scope(move || {
+        *inner.borrow_mut() = Some(f());
+    }));
+    let value = holder
+        .borrow_mut()
+        .take()
+        .expect("scope_with closure ran synchronously");
+    (value, scope)
 }
 
 /// Creates a closure that executes a function within a new child scope each
@@ -103,6 +126,7 @@ pub fn scoped<T, U>(f: impl Fn(T) -> U + 'static) -> impl Fn(T) -> (U, Scope)
 where
     T: 'static,
 {
+    crate::dispose::note_thread_usage();
     let inner = samara_signals::scoped(f);
     move |t| {
         let (result, scope) = inner(t);

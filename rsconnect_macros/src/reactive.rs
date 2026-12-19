@@ -2,7 +2,7 @@ use crate::attr_reactive::ReactiveAttr;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
-    Error, Field, FieldValue, ImplItemFn, ItemStruct, Result, parse_quote, spanned::Spanned,
+    Error, Field, ImplItemFn, ItemStruct, Result, parse_quote, spanned::Spanned,
 };
 
 pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<TokenStream> {
@@ -14,7 +14,8 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
     let (_, passed_generics, where_clause) = item_struct.generics.split_for_impl();
 
     let mut signal_fields: Vec<Field> = vec![];
-    let mut init_signal_fields: Vec<FieldValue> = vec![];
+    let mut signal_idents: Vec<syn::Ident> = vec![];
+    let mut init_signal_values: Vec<TokenStream> = vec![];
     let mut reactive_data_get_methods: Vec<ImplItemFn> = vec![];
     let mut reactive_data_change_methods: Vec<ImplItemFn> = vec![];
     let mut wrapper_get_methods: Vec<ImplItemFn> = vec![];
@@ -34,8 +35,9 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
         signal_fields.push(parse_quote! {
             #signal_ident: rsconnect::Signal<#ty>
         });
-        init_signal_fields.push(parse_quote! {
-            #signal_ident: rsconnect::signal(init.#struct_ident)
+        signal_idents.push(signal_ident.clone());
+        init_signal_values.push(quote! {
+            rsconnect::signal(init.#struct_ident)
         });
         reactive_data_get_methods.push(parse_quote! {
             pub(super) fn #get_method_ident(&self) -> rsconnect::SignalReadGuard<'_, #ty> {
@@ -60,9 +62,10 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
     }
 
     let mut derived_fields: Vec<Field> = vec![];
-    let mut init_derived_fields: Vec<FieldValue> = vec![];
+    let mut init_derived_values: Vec<TokenStream> = vec![];
     let mut two_phase_steps: Vec<TokenStream> = vec![];
     let mut accessors: Vec<ImplItemFn> = vec![];
+    let mut derived_idents: Vec<syn::Ident> = vec![];
 
     for (path, generics) in &attr.derived_paths {
         let last_segment_ident = path
@@ -72,12 +75,13 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
             .ident
             .clone();
         let derived_ident = format_ident!("derived_{}", last_segment_ident);
+        derived_idents.push(derived_ident.clone());
 
         derived_fields.push(parse_quote! {
             pub(super) #derived_ident: std::cell::OnceCell<#path::Struct #generics>
         });
-        init_derived_fields.push(parse_quote! {
-            #derived_ident: std::cell::OnceCell::new()
+        init_derived_values.push(quote! {
+            std::cell::OnceCell::new()
         });
         two_phase_steps.push(quote! {
             let #derived_ident = #path::Struct::new(reactive.clone());
@@ -102,22 +106,62 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
         #visibility mod #module_name {
             use super::*;
             pub(super) struct ReactiveData #struct_generics #where_clause {
+                scope: rsconnect::Scope,
                 #(#signal_fields,)*
                 #(#derived_fields,)*
             }
             impl #struct_generics ReactiveData #passed_generics #where_clause {
                 pub(super) fn new(init: #struct_name #passed_generics) -> Self {
+                    // All signals are created inside a dedicated scope owned
+                    // by this ReactiveData; Drop disposes it when the last
+                    // Rc reference goes away.
+                    let ((#(#signal_idents,)* #(#derived_idents,)*), scope) =
+                        rsconnect::scope_with(move || {
+                            (#(#init_signal_values,)* #(#init_derived_values,)*)
+                        });
                     Self {
-                        #(#init_signal_fields,)*
-                        #(#init_derived_fields,)*
+                        scope,
+                        #(#signal_idents,)*
+                        #(#derived_idents,)*
                     }
                 }
                 #(#reactive_data_get_methods)*
                 #(#reactive_data_change_methods)*
             }
+            impl #struct_generics Drop for ReactiveData #passed_generics #where_clause {
+                fn drop(&mut self) {
+                    self.scope.dispose();
+                }
+            }
             #(#struct_attributes)*
             pub struct Reactive #struct_generics #where_clause {
                 pub(super) inner: std::rc::Rc<ReactiveData #passed_generics>,
+            }
+            /// Opaque weak handle to a ReactiveData; used by derived memos so
+            /// the reactive graph never keeps the owning object alive.
+            pub struct ReactiveWeak #struct_generics #where_clause {
+                inner: std::rc::Weak<ReactiveData #passed_generics>,
+            }
+            impl #struct_generics Reactive #passed_generics #where_clause {
+                pub fn downgrade(&self) -> ReactiveWeak #passed_generics #where_clause {
+                    ReactiveWeak {
+                        inner: std::rc::Rc::downgrade(&self.inner),
+                    }
+                }
+            }
+            impl #struct_generics ReactiveWeak #passed_generics #where_clause {
+                pub fn upgrade(&self) -> Option<Reactive #passed_generics> {
+                    self.inner.upgrade().map(|inner| Reactive { inner })
+                }
+            }
+        }
+        impl #struct_generics rsconnect::ReactiveSource for #module_name::Reactive #passed_generics #where_clause {
+            type Weak = #module_name::ReactiveWeak #passed_generics;
+            fn downgrade(&self) -> Self::Weak {
+                #module_name::Reactive::downgrade(self)
+            }
+            fn from_weak(weak: &Self::Weak) -> Option<Self> {
+                #module_name::ReactiveWeak::upgrade(weak)
             }
         }
         impl #struct_generics Clone for #module_name::Reactive #passed_generics #where_clause {
@@ -194,6 +238,7 @@ mod reactive_macro_tests {
             pub mod business {
                 use super::*;
                 pub(super) struct ReactiveData<Name: AsRef<str> + 'static, Data: BusinessData> {
+                    scope: rsconnect::Scope,
                     signal_item_price_dollar: rsconnect::Signal<f32>,
                     signal_items_sold: rsconnect::Signal<u32>,
                     signal_item_cost_dollar: rsconnect::Signal<f32>,
@@ -204,14 +249,19 @@ mod reactive_macro_tests {
                 }
                 impl<Name: AsRef<str> + 'static, Data: BusinessData> ReactiveData<Name, Data> {
                     pub(super) fn new(init: Business<Name, Data>) -> Self {
+                        let ((signal_item_price_dollar, signal_items_sold, signal_item_cost_dollar, signal_items_produced, signal_name, signal_data, derived_business_derived,) , scope) =
+                            rsconnect::scope_with(move || {
+                                (rsconnect::signal(init.item_price_dollar), rsconnect::signal(init.items_sold), rsconnect::signal(init.item_cost_dollar), rsconnect::signal(init.items_produced), rsconnect::signal(init.name), rsconnect::signal(init.data), std::cell::OnceCell::new(),)
+                            });
                         Self {
-                            signal_item_price_dollar: rsconnect::signal(init.item_price_dollar),
-                            signal_items_sold: rsconnect::signal(init.items_sold),
-                            signal_item_cost_dollar: rsconnect::signal(init.item_cost_dollar),
-                            signal_items_produced: rsconnect::signal(init.items_produced),
-                            signal_name: rsconnect::signal(init.name),
-                            signal_data: rsconnect::signal(init.data),
-                            derived_business_derived: std::cell::OnceCell::new(),
+                            scope,
+                            signal_item_price_dollar,
+                            signal_items_sold,
+                            signal_item_cost_dollar,
+                            signal_items_produced,
+                            signal_name,
+                            signal_data,
+                            derived_business_derived,
                         }
                     }
                     pub(super) fn get_item_price_dollar(&self) -> rsconnect::SignalReadGuard<'_, f32> {
@@ -251,8 +301,39 @@ mod reactive_macro_tests {
                         self.signal_data.update(change)
                     }
                 }
+                impl<Name: AsRef<str> + 'static, Data: BusinessData> Drop for ReactiveData<Name, Data> {
+                    fn drop(&mut self) {
+                        self.scope.dispose();
+                    }
+                }
                 pub struct Reactive<Name: AsRef<str> + 'static, Data: BusinessData> {
                     pub(super) inner: std::rc::Rc<ReactiveData<Name, Data>>,
+                }
+                /// Opaque weak handle to a ReactiveData; used by derived memos so
+                /// the reactive graph never keeps the owning object alive.
+                pub struct ReactiveWeak<Name: AsRef<str> + 'static, Data: BusinessData> {
+                    inner: std::rc::Weak<ReactiveData<Name, Data>>,
+                }
+                impl<Name: AsRef<str> + 'static, Data: BusinessData> Reactive<Name, Data> {
+                    pub fn downgrade(&self) -> ReactiveWeak<Name, Data> {
+                        ReactiveWeak {
+                            inner: std::rc::Rc::downgrade(&self.inner),
+                        }
+                    }
+                }
+                impl<Name: AsRef<str> + 'static, Data: BusinessData> ReactiveWeak<Name, Data> {
+                    pub fn upgrade(&self) -> Option<Reactive<Name, Data>> {
+                        self.inner.upgrade().map(|inner| Reactive { inner })
+                    }
+                }
+            }
+            impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::ReactiveSource for business::Reactive<Name, Data> {
+                type Weak = business::ReactiveWeak<Name, Data>;
+                fn downgrade(&self) -> Self::Weak {
+                    business::Reactive::downgrade(self)
+                }
+                fn from_weak(weak: &Self::Weak) -> Option<Self> {
+                    business::ReactiveWeak::upgrade(weak)
                 }
             }
             impl<Name: AsRef<str> + 'static, Data: BusinessData> Clone for business::Reactive<Name, Data> {

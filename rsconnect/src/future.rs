@@ -25,6 +25,7 @@ pub fn spawn<F>(future: F)
 where
     F: std::future::Future<Output = ()> + 'static,
 {
+    crate::dispose::note_thread_usage();
     samara_signals::spawn(future);
 }
 
@@ -46,6 +47,7 @@ where
     Fut: std::future::Future<Output = Output> + 'static,
     Output: 'static,
 {
+    crate::dispose::note_thread_usage();
     let inner = samara_signals::resource(func);
     Resource {
         value: Signal::from_inner(inner.value),

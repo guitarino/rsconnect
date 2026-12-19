@@ -28,6 +28,7 @@ impl std::fmt::Debug for Effect {
 
 impl Effect {
     pub fn new<F: FnMut() + 'static>(effect: F, caller: Location) -> Self {
+        crate::dispose::note_thread_usage();
         Self::from_inner(samara_signals::Effect::new(effect, caller))
     }
 
@@ -35,11 +36,12 @@ impl Effect {
     /// when its body writes a signal it depends on (cascade to fixpoint)
     /// instead of deferring the invalidation.
     pub fn new_cascade<F: FnMut() + 'static>(effect: F, caller: Location) -> Self {
+        crate::dispose::note_thread_usage();
         Self::from_inner(samara_signals::Effect::new_cascade(effect, caller))
     }
 
     pub fn dispose(&self) {
-        self.inner.dispose();
+        crate::dispose::dispose_node(self.inner.key());
     }
 
     /// The raw node key identifying this effect.
@@ -72,6 +74,7 @@ pub struct EffectContextGuard {
 /// Create an effect that re-runs on dependency changes.
 #[track_caller]
 pub fn effect<F: FnMut() + 'static>(effect: F) -> Effect {
+    crate::dispose::note_thread_usage();
     Effect::from_inner(samara_signals::effect(effect))
 }
 
@@ -79,12 +82,14 @@ pub fn effect<F: FnMut() + 'static>(effect: F) -> Effect {
 /// signal it depends on, it re-runs until the graph settles.
 #[track_caller]
 pub fn effect_recursive<F: FnMut() + 'static>(effect: F) -> Effect {
+    crate::dispose::note_thread_usage();
     Effect::from_inner(samara_signals::effect_recursive(effect))
 }
 
 /// Run `f` immediately as a tracked reactive operation.
 #[track_caller]
 pub fn trigger<F: Fn() + 'static>(f: F) {
+    crate::dispose::note_thread_usage();
     samara_signals::trigger(f);
 }
 
@@ -109,6 +114,13 @@ pub fn current_effect() -> Option<Effect> {
 
 /// Register a cleanup callback to be called when the current scope is
 /// destroyed. Callbacks run in LIFO order.
+///
+/// A scope is destroyed either by an explicit [`Scope::dispose`](crate::Scope::dispose), by the
+/// disposal of an enclosing scope or effect, or — if it is never disposed
+/// explicitly — by the thread-exit cleanup when the thread that created it
+/// ends (see the [`dispose`](crate) module docs: the cleanup runs while the
+/// reactive system is still alive, so callbacks fire normally). Callbacks
+/// should therefore be written to be safe to run at thread exit.
 ///
 /// # Panics
 ///

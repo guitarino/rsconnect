@@ -92,6 +92,7 @@ where
     T: PartialEq + 'static,
     F: Fn() -> T + 'static,
 {
+    crate::dispose::note_thread_usage();
     Computed::from_inner(samara_signals::memo(getter))
 }
 
@@ -102,6 +103,7 @@ where
     T: 'static,
     F: Fn(Option<T>) -> T + 'static,
 {
+    crate::dispose::note_thread_usage();
     Computed::from_inner(samara_signals::computed(getter))
 }
 

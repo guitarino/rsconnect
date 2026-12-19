@@ -191,5 +191,6 @@ impl<T: 'static> Deref for SignalReadGuard<'_, T> {
 /// Create a new reactive signal.
 #[track_caller]
 pub fn signal<T: 'static>(initial: T) -> Signal<T> {
+    crate::dispose::note_thread_usage();
     Signal::from_inner(samara_signals::signal(initial))
 }
