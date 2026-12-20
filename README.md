@@ -481,27 +481,30 @@ assert_eq!(use_context::<i32>(), None); // gone with the scope
 
 ### Async resources
 
-`resource` pairs a fetch closure with reactive dependency tracking. The closure runs synchronously on every (re)fetch, and the signals it reads become the resource's dependencies. When a dependency changes, the resource refetches and aborts the in-flight future, so a stale result is never written. While refetching, `value` keeps the previous result and `loading` is true. Errors are not modeled: make the output a `Result` when a fetch can fail.
+`resource` pairs a fetch closure with reactive dependency tracking. The closure runs synchronously on every (re)fetch, and the signals it reads become the resource's dependencies. When a dependency changes (or the current scope is disposed), the resource cancels the in-flight future and refetches, so a stale result is never written. While refetching, `value` keeps the previous result and `loading` is true. Errors are not modeled: make the output a `Result` when a fetch can fail.
+
+The fetch future is handed to a spawner you provide, which decides how it is driven: any single-threaded executor (`tokio::task::spawn_local`, `wasm_bindgen_futures::spawn_local`, a custom event loop), or inline with `futures::executor::block_on`:
 
 ```rust
-use rsconnect::{join, resource, signal};
+use rsconnect::{resource, signal};
 
 let user_id = signal(1);
 
-let user = resource(move || {
+// A spawner that runs each fetch to completion inline.
+let user = resource(futures::executor::block_on, move || {
     let id = user_id.get(); // tracked: becomes a dependency
     async move { format!("user{id}") }
 });
 
-futures::executor::block_on(join());
 assert_eq!(user.value.get(), Some("user1".to_string()));
 
 user_id.set(2); // triggers a refetch
-futures::executor::block_on(join());
 assert_eq!(user.value.get(), Some("user2".to_string()));
 ```
 
-The executor is single-threaded and local to each thread: `spawn` queues an async task, `join` runs all pending tasks, and `poll` polls once. Drive them from any runtime that can run local futures; the example above uses the `futures` crate's executor. Both `value` and `loading` are ordinary signals, so effects and derived values can read them.
+If your application uses one runtime, wrap `resource` once in a small helper so callers don't pass the spawner repeatedly. Both `value` and `loading` are ordinary signals, so effects and derived values can read them.
+
+For async work outside resources, `scoped_future(future)` wraps a future so it belongs to the current scope: it keeps the scope bound across `.await` points (`use_context`, `on_cleanup`, and newly created reactive values stay with it) and cancels — resolving to `None` — when the scope is disposed or an enclosing effect re-runs. Pass it to any single-threaded executor.
 
 ### Threads
 
@@ -573,7 +576,8 @@ Creates reactive state. `Signal<T>` is a cheap `Copy` handle; reads are tracked 
 - `set(value: T)`: overwrite and notify.
 - `set_silent(value: T)`: overwrite without notifying; dependents keep stale results until something else invalidates them.
 - `update(|&mut T|)`: mutate in place and notify, no clone needed.
-- `with(|&T| -> O) -> O`: borrow through a callback without tracking and without cloning.
+- `with(|&T| -> O) -> O`: tracked callback borrow, no clone needed.
+- `with_untracked(|&T| -> O) -> O`: untracked callback borrow, no clone needed.
 - `write() -> SignalWriteGuard<'_, T>`: exclusive borrow; subscribers are notified when the guard drops.
 - `toggle()` on `Signal<bool>`.
 - `track()`, `exists()`, `key()`, `created_at()` for graph-level work.
@@ -609,8 +613,13 @@ Both return a `Computed<T>` with:
 - `read() -> ComputedRef<'_, T>`: tracked borrow view; dereferences to `T`.
 - `peek() -> ComputedRef<'_, T>`: untracked borrow view; refreshes lazily if dirty.
 - `get() -> T`: tracked read, cloning (requires `T: Clone`).
+- `get_untracked() -> T`: untracked read, cloning.
+- `with(|&T| -> O) -> O` / `with_untracked(|&T| -> O) -> O`: callback borrows, tracked and untracked.
+- `track()`, `exists()`, `key()`, `created_at()` for graph-level work.
 
-`ComputedRef` is nameable in type positions and struct fields, and creating one involves no heap allocation.
+`ComputedRef` is nameable in type positions and struct fields, and creating one involves no heap allocation. While a guard is held, its computed cannot recompute: drop the guard before changing a dependency (recomputing against a live guard panics).
+
+Functions that accept either kind of source can take `impl Readable<Value = T>`: the `Readable` trait provides `get`, `get_untracked`, `track`, `with`, and `with_untracked` uniformly over signals and computeds.
 
 Dependency tracking is dynamic: every evaluation re-collects its dependencies, so a branch that stops reading a value stops depending on it.
 
@@ -657,9 +666,9 @@ Runs `F` immediately in a tracking context and re-runs it when dependencies chan
 
 Like `effect`, but when the body writes a signal it depends on, it re-runs until the graph settles (a cascade to fixpoint) instead of deferring the invalidation.
 
-#### `run_action(f) -> R`, `start_batch()`, `end_batch()`
+#### `run_action(f) -> R`, `batch(f) -> R`, `start_batch()`, `end_batch()`
 
-Depth-counted batching of notifications; only the outermost action flushes. `run_action` returns the closure's result and is the preferred form.
+Depth-counted batching of notifications; only the outermost action flushes. `run_action` returns the closure's result and is the preferred form. `batch` is the direct equivalent with one difference: the batch depth is restored even if the closure panics, while `run_action` leaves it open (a panic mid-mutation already leaves the graph dirty).
 
 #### `untrack(f) -> R`
 
@@ -740,17 +749,13 @@ Whether a context of type `T` exists in the current or any parent scope, and whe
 
 ### Async
 
-#### `resource(func) -> Resource<T>`
+#### `resource(spawner, func) -> Resource<T>`
 
-`func: Fn() -> Fut` runs synchronously on every (re)fetch; the signals it reads become dependencies. A dependency change aborts the in-flight future and refetches. Fields: `value: Signal<Option<T>>` and `loading: Signal<bool>`. While refetching, `value` keeps the previous result. Errors are not modeled; make `T` a `Result` when a fetch can fail.
+`func: Fn() -> Fut` runs synchronously on every (re)fetch; the signals it reads become dependencies. A dependency change (or disposal of the current scope) cancels the in-flight future and refetches. The fetch future is wrapped as a `ScopedTask` and handed to `spawner: Fn(ScopedTask)`, which decides how it is driven. Fields: `value: Signal<Option<T>>` and `loading: Signal<bool>`; `Resource` is `Copy`. While refetching, `value` keeps the previous result. Errors are not modeled; make `T` a `Result` when a fetch can fail.
 
-#### `spawn(future)`
+#### `scoped_future(future) -> ScopedFuture<F>`
 
-Queues an async task on the thread-local, single-threaded executor. The task's output must be `()`.
-
-#### `join()`, `poll()`
-
-Async functions: `join` runs all pending tasks, `poll` polls once. Drive them from any runtime that can run local futures.
+Wraps a future so it belongs to the current scope: the scope is restored on every poll, so context and cleanup stay bound to it across `.await` points, and disposal of the scope (or a re-run of an enclosing effect) cancels it, resolving to `None`. Drive it from any single-threaded executor.
 
 ### Graph keys and introspection
 
@@ -768,7 +773,7 @@ The current counts of `(nodes, links)` in the reactive system. Useful for verify
 
 #### `serialize() -> String`
 
-The reactive graph serialized to JSON. Debug builds include node kinds and creation locations.
+The reactive graph serialized to JSON. Debug builds include node kinds and creation locations. Available with the `serde` feature.
 
 #### `ReactiveSource`
 

@@ -44,12 +44,16 @@
 //!
 //! - Signals: [`Signal`], [`signal`]
 //! - Derived values: [`Computed`], [`ComputedRef`], [`memo`], [`computed`]
+//! - Common reads: [`Readable`]
 //! - Effects and batching: [`Effect`], [`effect`], [`effect_recursive`],
-//!   [`run_action`], [`start_batch`], [`end_batch`], [`untrack`], [`trigger`]
+//!   [`run_action`], [`batch`], [`start_batch`], [`end_batch`], [`untrack`],
+//!   [`trigger`]
 //! - Scopes: [`Scope`], [`scope`], [`scope_with`], [`scoped`], [`cleanup`]
 //! - Context: [`provide_context`], [`use_context`], [`has_context`], [`has_local_context`]
-//! - Async: [`Resource`], [`resource`], [`spawn`], [`join`], [`poll`]
-//! - Introspection: [`NodeKey`], [`LinkKey`], [`Location`], [`count`], [`serialize`]
+//! - Async: [`Resource`], [`resource`], [`scoped_future`], [`ScopedFuture`],
+//!   [`ScopedTask`]
+//! - Introspection: [`NodeKey`], [`LinkKey`], [`Location`], [`count`],
+//!   [`serialize`] (with the `serde` feature)
 
 mod computed;
 mod context;
@@ -57,18 +61,22 @@ mod dispose;
 mod effect;
 mod future;
 mod reactive_source;
+mod readable;
 mod scope;
 mod signal;
 mod types;
 
 pub use computed::{Computed, ComputedRef, computed, memo};
 pub use context::{has_context, has_local_context, provide_context, use_context};
+#[cfg(feature = "serde")]
+pub use effect::serialize;
 pub use effect::{
-    Effect, EffectContextGuard, count, current_effect, effect, effect_recursive, end_batch,
-    on_cleanup, run_action, serialize, start_batch, trigger, untrack,
+    Effect, EffectContextGuard, batch, count, current_effect, effect, effect_recursive, end_batch,
+    on_cleanup, run_action, start_batch, trigger, untrack,
 };
-pub use future::{Resource, join, poll, resource, spawn};
+pub use future::{Resource, ScopedFuture, ScopedTask, resource, scoped_future};
 pub use reactive_source::ReactiveSource;
+pub use readable::Readable;
 pub use scope::{Scope, cleanup, current_scope, root_scope, scope, scope_with, scoped};
 pub use signal::{Signal, SignalReadGuard, SignalWriteGuard, signal};
 pub use types::{LinkKey, Location, NodeKey};
@@ -105,12 +113,18 @@ mod tests {
     fn computed_guards_via_inference() {
         let src = signal(1);
         let doubled = memo(move || src.get() * 2);
-        // read(): tracked borrow, used purely via inference/Deref
-        let tracked = doubled.read();
-        assert_eq!(*tracked, 2);
+        // read(): tracked borrow, used purely via inference/Deref. The guard
+        // must be dropped before a dependency changes: samara refuses to
+        // recompute a computed while one of its guards is held.
+        {
+            let tracked = doubled.read();
+            assert_eq!(*tracked, 2);
+        }
         // peek(): untracked borrow
-        let peeked = doubled.peek();
-        assert_eq!(*peeked, 2);
+        {
+            let peeked = doubled.peek();
+            assert_eq!(*peeked, 2);
+        }
         src.set(5);
         assert_eq!(doubled.get(), 10);
     }
@@ -314,14 +328,69 @@ mod tests {
     #[test]
     fn resource_refetches() {
         let user_id = signal(1);
-        let r = resource(move || {
+        // A spawner that runs each fetch to completion inline.
+        let r = resource(futures::executor::block_on, move || {
             let id = user_id.get();
             async move { format!("user{id}") }
         });
-        futures::executor::block_on(join());
         assert_eq!(r.value.get(), Some(String::from("user1")));
         user_id.set(2);
-        futures::executor::block_on(join());
         assert_eq!(r.value.get(), Some(String::from("user2")));
+    }
+
+    #[test]
+    fn readable_accepts_signals_and_computeds() {
+        fn read_twice(src: impl Readable<Value = i32>) -> i32 {
+            src.get() + src.with(|v| *v)
+        }
+
+        let s = signal(3);
+        let c = memo(move || s.get() * 2);
+        assert_eq!(read_twice(s), 6);
+        assert_eq!(read_twice(c), 12);
+
+        // Untracked reads through the trait do not subscribe the effect.
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log2 = log.clone();
+        let aux = signal(10);
+        let _e = effect(move || {
+            let tracked = s.get();
+            log2.borrow_mut()
+                .push((tracked, aux.with_untracked(|v| *v)));
+        });
+        assert_eq!(*log.borrow(), vec![(3, 10)]);
+        aux.set(20); // untracked: the effect must NOT re-run
+        assert_eq!(*log.borrow(), vec![(3, 10)]);
+    }
+
+    #[test]
+    fn batch_flushes_once_and_returns_value() {
+        let a = signal(1);
+        let b = signal(2);
+        let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let runs2 = runs.clone();
+
+        let _e = effect(move || {
+            let _ = a.get() + b.get();
+            runs2.set(runs2.get() + 1);
+        });
+        assert_eq!(runs.get(), 1);
+
+        let sum = batch(|| {
+            a.set(10);
+            b.set(20);
+            a.get_untracked() + b.get_untracked()
+        });
+        assert_eq!(sum, 30);
+        assert_eq!(runs.get(), 2); // flushed once for both writes
+    }
+
+    #[test]
+    fn scoped_future_cancels_with_its_scope() {
+        // A future that would never complete on its own.
+        let (_result, scope_handle) = scope_with(|| scoped_future(std::future::pending::<()>()));
+        // Disposing the scope cancels the future: it resolves to `None`.
+        scope_handle.dispose();
+        assert_eq!(futures::executor::block_on(_result), None::<()>);
     }
 }

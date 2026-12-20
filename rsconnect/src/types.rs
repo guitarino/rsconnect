@@ -35,8 +35,10 @@ impl NodeKey {
 /// Opaque identifier of a dependency link between two reactive nodes.
 ///
 /// Like [`NodeKey`], meaningful only within the thread-local graph that
-/// created it. Wraps [`samara_signals::LinkKey`](https://github.com/wuzekang/samara).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// created it. Unlike [`NodeKey`], it has no default value: a link key only
+/// exists once samara creates the link. Wraps
+/// [`samara_signals::LinkKey`](https://github.com/wuzekang/samara).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LinkKey(samara_signals::LinkKey);
 
 impl LinkKey {

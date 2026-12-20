@@ -1,10 +1,10 @@
 //! Effects, batching, tracking control, and system introspection.
 //!
-//! Wraps `samara_signals::{Effect, EffectContextGuard, count, effect,
+//! Wraps `samara_signals::{Effect, EffectContextGuard, batch, count, effect,
 //! end_batch, on_cleanup, effect_recursive, serialize, start_batch, trigger,
 //! untrack, current_effect}`.
 
-use crate::types::{Location, NodeKey};
+use crate::types::NodeKey;
 use std::marker::PhantomData;
 
 /// A reactive side effect: runs immediately in a tracking context, subscribes
@@ -30,14 +30,14 @@ impl std::fmt::Debug for Effect {
 }
 
 impl Effect {
-    /// Create an effect recording `caller` as its creation location. The
-    /// [`effect`] function is the usual entry point and captures the caller
-    /// automatically.
+    /// Create an effect, recording the caller's location as its creation
+    /// location. The [`effect`] function is the usual entry point.
     ///
     /// Wraps [`samara_signals::Effect::new`](https://github.com/wuzekang/samara).
-    pub fn new<F: FnMut() + 'static>(effect: F, caller: Location) -> Self {
+    #[track_caller]
+    pub fn new<F: FnMut() + 'static>(effect: F) -> Self {
         crate::dispose::note_thread_usage();
-        Self::from_inner(samara_signals::Effect::new(effect, caller))
+        Self::from_inner(samara_signals::Effect::new(effect))
     }
 
     /// Like [`Effect::new`], but the effect re-runs until the graph settles
@@ -45,9 +45,10 @@ impl Effect {
     /// instead of deferring the invalidation.
     ///
     /// Wraps [`samara_signals::Effect::new_cascade`](https://github.com/wuzekang/samara).
-    pub fn new_cascade<F: FnMut() + 'static>(effect: F, caller: Location) -> Self {
+    #[track_caller]
+    pub fn new_cascade<F: FnMut() + 'static>(effect: F) -> Self {
         crate::dispose::note_thread_usage();
-        Self::from_inner(samara_signals::Effect::new_cascade(effect, caller))
+        Self::from_inner(samara_signals::Effect::new_cascade(effect))
     }
 
     /// Dispose this effect: it stops re-running and its nodes leave the
@@ -239,6 +240,41 @@ pub fn end_batch() {
 }
 
 /// Run `f` inside a batch (an "action"): notifications triggered by
+/// mutations inside `f` are deferred until `f` returns, so effects observe
+/// one consistent state and flush exactly once. Batches are depth-counted;
+/// only the outermost one flushes. The closure's return value passes
+/// through.
+///
+/// Unlike [`run_action`], the batch depth is restored even if `f` panics.
+/// [`run_action`] remains the preferred way to batch in rsconnect.
+///
+/// Wraps [`samara_signals::batch`](https://github.com/wuzekang/samara).
+///
+/// # Examples
+///
+/// ```
+/// use rsconnect::{batch, effect, signal};
+///
+/// let a = signal(1);
+/// let b = signal(2);
+///
+/// effect(move || println!("{} + {} = {}", a.get(), b.get(), a.get() + b.get()));
+/// // LOGS: 1 + 2 = 3
+///
+/// batch(|| {
+///     a.set(10);
+///     b.set(20);
+/// });
+/// // LOGS: 10 + 20 = 30 (the effect runs once)
+/// ```
+pub fn batch<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    samara_signals::batch(f)
+}
+
+/// Run `f` inside a batch (an "action"): notifications triggered by
 /// mutations inside `f` are deferred until the action completes, so effects
 /// observe a consistent state and flush exactly once. Batches are
 /// depth-counted, so nested calls compose: only the outermost one flushes.
@@ -300,7 +336,10 @@ pub fn count() -> (usize, usize) {
 /// Serialize the reactive graph to a JSON string (debug builds include
 /// node kinds and creation locations).
 ///
+/// Available with the `serde` feature.
+///
 /// Wraps [`samara_signals::serialize`](https://github.com/wuzekang/samara).
+#[cfg(feature = "serde")]
 pub fn serialize() -> String {
     samara_signals::serialize()
 }

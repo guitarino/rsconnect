@@ -1,13 +1,13 @@
 //! Regression: a tracked read of a memo's dependency, performed outside any
-//! effect context between a mutation and the next memo read, used to make the
-//! memo return its stale cached value for exactly one cycle.
+//! effect context between a mutation and the next memo read, must not make
+//! the memo serve its stale cached value for a cycle.
 //!
-//! Root cause (samara-signals 0.2.1): a write marks the signal DIRTY and the
-//! memo PENDING, and the memo's stale check resolves PENDING only through the
-//! signal's DIRTY bit. A tracked read outside any tracking context consumes
-//! that bit without registering a dependency and without paying the
-//! invalidation forward, so the memo serves its cache. rsconnect now performs
-//! such reads untracked.
+//! The failure this guards against: a write marks the signal DIRTY and the
+//! memo PENDING, and the memo's stale check resolves PENDING only through
+//! the signal's DIRTY bit. A tracked read outside any tracking context
+//! consumes that bit without registering a dependency and without paying the
+//! invalidation forward, so the memo serves its cache. These tests pin the
+//! correct behavior down against reintroduction.
 
 use rsconnect::{memo, signal};
 use rsconnect_macros::{reactive, reactive_derived};
@@ -41,7 +41,7 @@ fn derived_goes_stale_after_tracked_field_read_between() {
     assert_eq!(*business.get_item_price_dollar(), 40.0); // trigger: tracked read outside any effect
     assert_eq!(*business.get_total_revenue_dollar(), 240.0);
 
-    // Before the fix this was the one lost cycle; the next mutation recovers.
+    // Every mutation propagates; no cycle is lost.
     business.change_item_price_dollar(|price| *price = 50.0);
     assert_eq!(*business.get_total_revenue_dollar(), 300.0);
 }

@@ -2,17 +2,13 @@
 //!
 //! Wraps `samara_signals::{Computed, computed, memo}`.
 //!
-//! Note: samara does not export its `ComputedRef` guard type; it is only
-//! reachable through `Computed::read`/`peek`. To keep our guards nameable
-//! (so they can appear in type positions and struct fields), [`ComputedRef`]
-//! stores samara's guard inline via `inline_dyn::InlineDyn`, erasing it
-//! behind `dyn Deref`. samara's guard is a thin `NodeKey` wrapper that fits
-//! the default pointer-sized inline storage, so guards are allocation-free;
-//! should a future samara grow the guard, the size check fails at compile
-//! time. No `unsafe` is involved in this crate.
+//! Note: samara exports its `ComputedRef` guard type, so [`ComputedRef`]
+//! stores it directly. The guard is a thin `NodeKey` wrapper, so guards stay
+//! nameable (they can appear in type positions and struct fields) and
+//! creation involves no heap allocation. No `unsafe` is involved in this
+//! crate.
 
-use crate::types::Location;
-use inline_dyn::InlineDyn;
+use crate::types::{Location, NodeKey};
 use std::ops::Deref;
 
 /// Derived value recomputed from its dependencies.
@@ -42,16 +38,39 @@ impl<T> Copy for Computed<T> {}
 
 impl<T: 'static> Computed<T> {
     /// Create a computed whose getter receives the previous value as
-    /// `Option<T>` (`None` before the first evaluation). The [`computed`]
-    /// function is the usual entry point and captures the caller
-    /// automatically.
+    /// `Option<T>` (`None` before the first evaluation), recording the
+    /// caller's location as its creation location. The [`computed`] function
+    /// is the usual entry point.
     ///
     /// Wraps [`samara_signals::Computed::new`](https://github.com/wuzekang/samara).
-    pub fn new<F>(getter: F, caller: Location) -> Self
+    #[track_caller]
+    pub fn new<F>(getter: F) -> Self
     where
         F: Fn(Option<T>) -> T + 'static,
     {
-        Self::from_inner(samara_signals::Computed::new(getter, caller))
+        Self::from_inner(samara_signals::Computed::new(getter))
+    }
+
+    /// The raw node key identifying this computed.
+    ///
+    /// Wraps [`samara_signals::Computed::key`](https://github.com/wuzekang/samara).
+    pub fn key(&self) -> NodeKey {
+        NodeKey::from_inner(self.inner.key())
+    }
+
+    /// Whether this computed's node is still alive (not disposed with its
+    /// owning scope).
+    ///
+    /// Wraps [`samara_signals::Computed::exists`](https://github.com/wuzekang/samara).
+    pub fn exists(&self) -> bool {
+        self.inner.exists()
+    }
+
+    /// Location where this computed was created.
+    ///
+    /// Wraps [`samara_signals::Computed::created_at`](https://github.com/wuzekang/samara).
+    pub fn created_at(&self) -> Location {
+        self.inner.created_at()
     }
 
     /// Register this computed as a dependency of the active effect.
@@ -66,9 +85,8 @@ impl<T: 'static> Computed<T> {
     ///
     /// Wraps [`samara_signals::Computed::read`](https://github.com/wuzekang/samara).
     pub fn read(&self) -> ComputedRef<'_, T> {
-        self.inner.track();
         ComputedRef {
-            guard: inline_dyn::inline_dyn!(self.inner.peek()),
+            inner: self.inner.read(),
         }
     }
 
@@ -78,8 +96,24 @@ impl<T: 'static> Computed<T> {
     /// Wraps [`samara_signals::Computed::peek`](https://github.com/wuzekang/samara).
     pub fn peek(&self) -> ComputedRef<'_, T> {
         ComputedRef {
-            guard: inline_dyn::inline_dyn!(self.inner.peek()),
+            inner: self.inner.peek(),
         }
+    }
+
+    /// Run `f` with a shared reference to the current value, tracking this
+    /// computed as a dependency of the active subscriber.
+    ///
+    /// Wraps [`samara_signals::Computed::with`](https://github.com/wuzekang/samara).
+    pub fn with<O>(&self, f: impl FnOnce(&T) -> O) -> O {
+        self.inner.with(f)
+    }
+
+    /// Run `f` with a shared reference to the current value without tracking
+    /// a dependency.
+    ///
+    /// Wraps [`samara_signals::Computed::with_untracked`](https://github.com/wuzekang/samara).
+    pub fn with_untracked<O>(&self, f: impl FnOnce(&T) -> O) -> O {
+        self.inner.with_untracked(f)
     }
 }
 
@@ -90,19 +124,27 @@ impl<T: 'static + Clone> Computed<T> {
     pub fn get(&self) -> T {
         self.inner.get()
     }
+
+    /// Read the current value without tracking a dependency, cloning it.
+    ///
+    /// Wraps [`samara_signals::Computed::get_untracked`](https://github.com/wuzekang/samara).
+    pub fn get_untracked(&self) -> T {
+        self.inner.get_untracked()
+    }
 }
 
 impl<T: PartialEq + 'static> Computed<T> {
-    /// Create a memo with an explicit creation location; it propagates only
-    /// when the result differs from the previous one. The [`memo`] function
-    /// is the usual entry point and captures the caller automatically.
+    /// Create a memo at the caller's location; it propagates only when the
+    /// result differs from the previous one. The [`memo`] function is the
+    /// usual entry point.
     ///
     /// Wraps [`samara_signals::Computed::memo`](https://github.com/wuzekang/samara).
-    pub fn memo<F>(getter: F, caller: Location) -> Self
+    #[track_caller]
+    pub fn memo<F>(getter: F) -> Self
     where
         F: Fn() -> T + 'static,
     {
-        Self::from_inner(samara_signals::Computed::memo(getter, caller))
+        Self::from_inner(samara_signals::Computed::memo(getter))
     }
 }
 
@@ -177,23 +219,23 @@ where
 /// and [`Computed::peek`]. Dereferences to the value.
 ///
 /// Nameable like any other guard type: it can be bound, passed around, and
-/// stored in struct fields. Dropping it releases nothing (the borrow bookkeeping
-/// lives in samara's node); it is a pure read view.
+/// stored in struct fields. Dropping it releases the read borrow it took on
+/// the computed; it is a read view, not a dependency subscription. While a
+/// guard is held, the computed cannot recompute: drop the guard before
+/// changing a dependency (recomputing against a live guard panics).
 ///
-/// [samara](https://github.com/wuzekang/samara) does not export its guard
-/// type, so it is stored type-erased behind `dyn Deref` in inline storage: no
-/// heap allocation, at the cost of a fixed pointer-sized field. The concrete
-/// guard is samara's thin `NodeKey` wrapper, which fits the default storage;
-/// a too-small guard is a compile error, not undefined behavior.
+/// Wraps [`samara_signals::ComputedRef`](https://github.com/wuzekang/samara):
+/// the guard is samara's own thin `NodeKey` wrapper, stored directly, so
+/// creating one involves no heap allocation.
 pub struct ComputedRef<'a, T> {
-    guard: InlineDyn<dyn Deref<Target = T> + 'a>,
+    inner: samara_signals::ComputedRef<'a, T>,
 }
 
 impl<T: 'static> Deref for ComputedRef<'_, T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
-        &self.guard
+        &self.inner
     }
 }
 
@@ -208,7 +250,7 @@ mod tests {
     static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
     /// Creating and dereferencing a [`ComputedRef`] must not allocate: the
-    /// samara guard lives inline in pointer-sized storage. The node is
+    /// samara guard is a thin `NodeKey` wrapper stored inline. The node is
     /// primed first so that its one-time evaluation happens outside the
     /// no-alloc zone (a user getter may allocate; that is not the guard's
     /// doing).

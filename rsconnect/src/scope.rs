@@ -3,7 +3,7 @@
 //! Wraps `samara_signals::{Scope, cleanup, current_scope, root_scope, scope,
 //! scoped}`.
 
-use crate::types::{Location, NodeKey};
+use crate::types::NodeKey;
 
 /// A scope: owns every reactive primitive (signals, computeds, effects,
 /// nested scopes) created within it; [`Scope::dispose`] cleans them all up.
@@ -37,14 +37,14 @@ impl Scope {
         NodeKey::from_inner(self.inner.key())
     }
 
-    /// Run `f` once in a new scope, recording `caller` as its creation
-    /// location. The [`scope`] function is the usual entry point and
-    /// captures the caller automatically.
+    /// Run `f` once in a new scope, recording the caller's location as its
+    /// creation location. The [`scope`] function is the usual entry point.
     ///
     /// Wraps [`samara_signals::Scope::run`](https://github.com/wuzekang/samara).
-    pub fn run<F: FnOnce() + 'static>(f: F, caller: Location) -> Self {
+    #[track_caller]
+    pub fn run<F: FnOnce() + 'static>(f: F) -> Self {
         crate::dispose::note_thread_usage();
-        Self::from_inner(samara_signals::Scope::run(f, caller))
+        Self::from_inner(samara_signals::Scope::run(f))
     }
 
     /// Dispose this scope: clean up everything it owns, cascading to nested

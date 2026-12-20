@@ -2,14 +2,13 @@
 //!
 //! Two problems are addressed here:
 //!
-//! 1. **Re-entrant disposal.** samara's `dispose_scope` holds its internal
-//!    `RefCell` borrow for the whole purge, and the purge drops signal
-//!    *values* as it removes nodes. If such a value owns another reactive
-//!    object whose `Drop` disposes a scope (e.g. a nested reactive struct
-//!    stored inside a signal), the nested dispose would re-enter samara while
-//!    the outer borrow is still held, panicking with "RefCell already
-//!    mutably borrowed". Nested dispose requests are therefore queued and
-//!    drained by the outermost call once its purge has completed.
+//! 1. **Re-entrant disposal.** A signal *value* or cleanup callback can own
+//!    another reactive object whose `Drop` disposes a scope (e.g. a nested
+//!    reactive struct stored inside a signal), re-entering the disposal path
+//!    while an outer purge is in flight. The queue keeps those requests
+//!    ordered: a nested dispose made during a purge is drained by the
+//!    outermost call once it completes, so nested disposal finishes before
+//!    the outer `dispose` returns and never interleaves with the outer purge.
 //!
 //! 2. **Undisposed objects at thread exit.** If the last strong reference to
 //!    a reactive object is held by something inside the graph (e.g. an effect

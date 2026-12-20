@@ -81,7 +81,10 @@ mod ex_person {
                 ));
             }
         });
-        assert_eq!(*log.borrow(), vec!["Nicola Geiger has 2 descendants".to_string()]);
+        assert_eq!(
+            *log.borrow(),
+            vec!["Nicola Geiger has 2 descendants".to_string()]
+        );
 
         person.change_grandchildren(|grandchildren| {
             grandchildren.push("Alexa Fabrega-Geiger".to_string());
@@ -309,7 +312,11 @@ mod ex_effect_cleanup {
         a.set(200);
         assert_eq!(
             *log.borrow(),
-            vec!["setup 100".to_string(), "cleanup 100".to_string(), "setup 200".to_string()]
+            vec![
+                "setup 100".to_string(),
+                "cleanup 100".to_string(),
+                "setup 200".to_string()
+            ]
         );
 
         handle.dispose();
@@ -367,22 +374,21 @@ mod ex_context {
 }
 
 mod ex_resource {
-    use rsconnect::{join, resource, signal};
+    use rsconnect::{resource, signal};
 
     #[test]
     fn refetch_on_dependency_change() {
         let user_id = signal(1);
 
-        let user = resource(move || {
+        // A spawner that runs each fetch to completion inline.
+        let user = resource(futures::executor::block_on, move || {
             let id = user_id.get();
             async move { format!("user{id}") }
         });
 
-        futures::executor::block_on(join());
         assert_eq!(user.value.get(), Some("user1".to_string()));
 
-        user_id.set(2);
-        futures::executor::block_on(join());
+        user_id.set(2); // triggers a refetch
         assert_eq!(user.value.get(), Some("user2".to_string()));
     }
 }
@@ -409,7 +415,10 @@ mod ex_nolan {
         nolan_films.update(|films| films.push("Tenet"));
         assert_eq!(
             *log.borrow(),
-            vec!["We have 3 Nolan films".to_string(), "We have 4 Nolan films".to_string()]
+            vec![
+                "We have 3 Nolan films".to_string(),
+                "We have 4 Nolan films".to_string()
+            ]
         );
     }
 }
@@ -450,7 +459,10 @@ mod ex_family_tax {
         });
         assert_eq!(
             *log.borrow(),
-            vec!["Calculating total tax".to_string(), "Total family tax: 15150".to_string()]
+            vec![
+                "Calculating total tax".to_string(),
+                "Total family tax: 15150".to_string()
+            ]
         );
 
         mother.set(65_000);
@@ -498,7 +510,8 @@ mod ex_untrack {
             let log = log.clone();
             move || {
                 let first = untrack(|| first_name.get());
-                log.borrow_mut().push(format!("{} {}", first, last_name.get()));
+                log.borrow_mut()
+                    .push(format!("{} {}", first, last_name.get()));
             }
         });
         assert_eq!(*log.borrow(), vec!["John Smith".to_string()]);
@@ -543,11 +556,17 @@ mod ex_complete_example {
     #[test]
     fn complete_example() {
         let mut b = business::Reactive::new(Business {
-            item_price_dollar: 20.0, items_sold: 6, item_cost_dollar: 10.0, items_produced: 10,
+            item_price_dollar: 20.0,
+            items_sold: 6,
+            item_cost_dollar: 10.0,
+            items_produced: 10,
         });
         assert_eq!(*b.get_profit_dollar(), 20.0); // 120 revenue - 100 cost
 
-        let handle = effect({ let b = b.clone(); move || println!("{}", *b.get_profit_dollar()) });
+        let handle = effect({
+            let b = b.clone();
+            move || println!("{}", *b.get_profit_dollar())
+        });
         // runs immediately: prints 20
 
         run_action(|| {
