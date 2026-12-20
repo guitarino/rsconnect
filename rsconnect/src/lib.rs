@@ -1,7 +1,6 @@
 //! # rsconnect
 //!
-//! Our own reactive abstractions, backed by [`samara_signals`] from
-//! `guitarino/samara` (branch `fix/thread-safety`).
+//! Our own reactive abstractions over [`samara_signals`].
 //!
 //! Nothing from samara is re-exported: every public type and function here
 //! is defined in this crate and delegates to samara internally. samara's

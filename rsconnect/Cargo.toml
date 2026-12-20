@@ -4,8 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-# Pinned to guitarino's fork, branch `fix/thread-safety`, until the fix is
-# merged upstream; switch to the published crate once it lands.
 samara-signals = "0.2.1"
 
 [dev-dependencies]
