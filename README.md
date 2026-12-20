@@ -311,7 +311,68 @@ run_action(|| {
 
 A derived value can read across the boundary: `profit_dollar` calls getters on both children. Wrap nested changes in `run_action` so the whole mutation batches into one propagation pass. Dropping the outer object disposes the nested graph with it, because each object owns its scope and the scopes fall together.
 
-One derived trait can also be shared by several reactive structs, and generic structs and traits are supported through annotations on the attributes. The integration tests in this repository show both forms end to end.
+Generic structs and traits are supported through annotations on the attributes; the integration tests in this repository show those forms end to end.
+
+### Derived traits compose
+
+A derived trait is an interface over getters, and that makes it compose freely in both directions. A reactive object carries any number of derivations at once: list each module on `#[reactive]` and every listed derivation is wired into the object alongside its fields. A derivation runs the other way too: one trait can serve several reactive objects of different shapes, because its body only needs the getters it reads to exist on each parent. Getters come from fields or from other derivations, so a rule stated once attaches to data that looks nothing alike.
+
+```rust
+use rsconnect_macros::{reactive, reactive_derived};
+
+#[reactive(employee, employee_derived, payroll_derived)]
+struct Employee {
+    hourly_rate_dollar: f32,
+    hours_worked: u32,
+}
+
+#[reactive(contractor, contractor_derived, payroll_derived)]
+struct Contractor {
+    project_fee_dollar: f32,
+    projects_delivered: usize,
+}
+
+#[reactive_derived(employee_derived, employee)]
+trait EmployeeDerived {
+    fn gross_pay_dollar(&self) -> f32 {
+        *self.get_hourly_rate_dollar() * (*self.get_hours_worked() as f32)
+    }
+}
+
+#[reactive_derived(contractor_derived, contractor)]
+trait ContractorDerived {
+    fn gross_pay_dollar(&self) -> f32 {
+        *self.get_project_fee_dollar() * (*self.get_projects_delivered() as f32)
+    }
+}
+
+#[reactive_derived(payroll_derived, employee, contractor)]
+trait PayrollDerived {
+    fn net_pay_dollar(&self) -> f32 {
+        let gross = *self.get_gross_pay_dollar();
+        gross - gross / 4.0
+    }
+}
+
+let mut employee = employee::Reactive::new(Employee {
+    hourly_rate_dollar: 30.0,
+    hours_worked: 40,
+});
+let contractor = contractor::Reactive::new(Contractor {
+    project_fee_dollar: 250.0,
+    projects_delivered: 4,
+});
+
+assert_eq!(*employee.get_net_pay_dollar(), 900.0); // gross 1200, minus a quarter
+assert_eq!(*contractor.get_net_pay_dollar(), 750.0); // gross 1000
+
+employee.change_hours_worked(|hours| *hours = 45);
+
+assert_eq!(*employee.get_net_pay_dollar(), 1012.5); // gross 1350
+assert_eq!(*contractor.get_net_pay_dollar(), 750.0); // untouched
+```
+
+Each parent gets its own independent memos, so a rule shared across shapes never couples their state.
 
 ### Effects
 

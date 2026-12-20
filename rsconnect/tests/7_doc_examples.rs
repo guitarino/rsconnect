@@ -560,3 +560,63 @@ mod ex_complete_example {
         drop(b); // disposes the object's scope; graph returns to baseline
     }
 }
+
+// The shared-derived-trait example from the README's
+// "Derived traits compose" section, verbatim.
+mod ex_shared_payroll {
+    use rsconnect_macros::{reactive, reactive_derived};
+
+    #[reactive(employee, employee_derived, payroll_derived)]
+    struct Employee {
+        hourly_rate_dollar: f32,
+        hours_worked: u32,
+    }
+
+    #[reactive(contractor, contractor_derived, payroll_derived)]
+    struct Contractor {
+        project_fee_dollar: f32,
+        projects_delivered: usize,
+    }
+
+    #[reactive_derived(employee_derived, employee)]
+    trait EmployeeDerived {
+        fn gross_pay_dollar(&self) -> f32 {
+            *self.get_hourly_rate_dollar() * (*self.get_hours_worked() as f32)
+        }
+    }
+
+    #[reactive_derived(contractor_derived, contractor)]
+    trait ContractorDerived {
+        fn gross_pay_dollar(&self) -> f32 {
+            *self.get_project_fee_dollar() * (*self.get_projects_delivered() as f32)
+        }
+    }
+
+    #[reactive_derived(payroll_derived, employee, contractor)]
+    trait PayrollDerived {
+        fn net_pay_dollar(&self) -> f32 {
+            let gross = *self.get_gross_pay_dollar();
+            gross - gross / 4.0
+        }
+    }
+
+    #[test]
+    fn shared_payroll_rule() {
+        let mut employee = employee::Reactive::new(Employee {
+            hourly_rate_dollar: 30.0,
+            hours_worked: 40,
+        });
+        let contractor = contractor::Reactive::new(Contractor {
+            project_fee_dollar: 250.0,
+            projects_delivered: 4,
+        });
+
+        assert_eq!(*employee.get_net_pay_dollar(), 900.0); // gross 1200, minus a quarter
+        assert_eq!(*contractor.get_net_pay_dollar(), 750.0); // gross 1000
+
+        employee.change_hours_worked(|hours| *hours = 45);
+
+        assert_eq!(*employee.get_net_pay_dollar(), 1012.5); // gross 1350
+        assert_eq!(*contractor.get_net_pay_dollar(), 750.0); // untouched
+    }
+}
