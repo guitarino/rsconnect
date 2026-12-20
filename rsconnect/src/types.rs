@@ -18,6 +18,8 @@ pub type Location = ();
 /// Opaque identifier of a reactive node (signal, computed, effect, scope).
 ///
 /// Keys are only meaningful within the thread-local graph that created them.
+///
+/// Wraps [`samara_signals::NodeKey`](https://github.com/wuzekang/samara).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeKey(samara_signals::NodeKey);
 
@@ -31,6 +33,9 @@ impl NodeKey {
 }
 
 /// Opaque identifier of a dependency link between two reactive nodes.
+///
+/// Like [`NodeKey`], meaningful only within the thread-local graph that
+/// created it. Wraps [`samara_signals::LinkKey`](https://github.com/wuzekang/samara).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LinkKey(samara_signals::LinkKey);
 

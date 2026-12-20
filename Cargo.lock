@@ -189,6 +189,7 @@ dependencies = [
  "pretty_assertions",
  "proc-macro2",
  "quote",
+ "rsconnect",
  "syn 2.0.119",
 ]
 

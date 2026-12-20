@@ -5,7 +5,7 @@
 //! object: the reactive graph (owned by samara's thread-local system) holds
 //! the memo getter closures, so a strong `Rc` capture would keep the owning
 //! object alive through the graph itself. Such an object could then only be
-//! dropped during thread-local destruction — where any call back into the
+//! dropped during thread-local destruction, where any call back into the
 //! reactive system (e.g. `Scope::dispose`) panics with an `AccessError`.
 //!
 //! The trait is generic over the concrete reactive object so that the
@@ -22,6 +22,10 @@
 //! panic occurs.
 
 /// Weak-reference bridge between a reactive object and its derived memos.
+///
+/// Implemented by every macro-generated reactive object (see the `reactive`
+/// attribute of `rsconnect_macros`). Derived memos capture weak handles
+/// through it, so the reactive graph never keeps an owning object alive.
 pub trait ReactiveSource: Sized {
     /// The weak handle type of this reactive object.
     type Weak;

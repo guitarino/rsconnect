@@ -7,8 +7,11 @@
 use crate::types::{Location, NodeKey};
 use std::marker::PhantomData;
 
-/// A reactive side effect: re-runs whenever its dependencies change.
-/// Disposing the owning scope (or [`Effect::dispose`]) removes it.
+/// A reactive side effect: runs immediately in a tracking context, subscribes
+/// to whatever it reads, and re-runs when those values change. It is a `Copy`
+/// handle; disposing the effect (or the scope that owns it) stops it.
+///
+/// Wraps [`samara_signals::Effect`](https://github.com/wuzekang/samara).
 #[derive(Clone, Copy)]
 pub struct Effect {
     inner: samara_signals::Effect,
@@ -27,6 +30,11 @@ impl std::fmt::Debug for Effect {
 }
 
 impl Effect {
+    /// Create an effect recording `caller` as its creation location. The
+    /// [`effect`] function is the usual entry point and captures the caller
+    /// automatically.
+    ///
+    /// Wraps [`samara_signals::Effect::new`](https://github.com/wuzekang/samara).
     pub fn new<F: FnMut() + 'static>(effect: F, caller: Location) -> Self {
         crate::dispose::note_thread_usage();
         Self::from_inner(samara_signals::Effect::new(effect, caller))
@@ -35,16 +43,23 @@ impl Effect {
     /// Like [`Effect::new`], but the effect re-runs until the graph settles
     /// when its body writes a signal it depends on (cascade to fixpoint)
     /// instead of deferring the invalidation.
+    ///
+    /// Wraps [`samara_signals::Effect::new_cascade`](https://github.com/wuzekang/samara).
     pub fn new_cascade<F: FnMut() + 'static>(effect: F, caller: Location) -> Self {
         crate::dispose::note_thread_usage();
         Self::from_inner(samara_signals::Effect::new_cascade(effect, caller))
     }
 
+    /// Dispose this effect: it stops re-running and its nodes leave the
+    /// graph. Runs through [`Scope::dispose`](crate::Scope::dispose), so a
+    /// nested dispose request is deferred until the current purge completes.
     pub fn dispose(&self) {
         crate::dispose::dispose_node(self.inner.key());
     }
 
     /// The raw node key identifying this effect.
+    ///
+    /// Wraps [`samara_signals::Effect::key`](https://github.com/wuzekang/samara).
     pub fn key(&self) -> NodeKey {
         NodeKey::from_inner(self.inner.key())
     }
@@ -53,6 +68,8 @@ impl Effect {
     /// restores the previous context on drop. While the guard is alive,
     /// signal reads subscribe to this effect and reactive values are scoped
     /// to it.
+    ///
+    /// Wraps [`samara_signals::Effect::enter_context`](https://github.com/wuzekang/samara).
     pub fn enter_context(&self) -> EffectContextGuard {
         EffectContextGuard {
             _inner: self.inner.enter_context(),
@@ -63,7 +80,8 @@ impl Effect {
 
 /// Restores the reactive tracking context when dropped.
 ///
-/// Created by [`Effect::enter_context`].
+/// Created by [`Effect::enter_context`]. Wraps
+/// [`samara_signals::EffectContextGuard`](https://github.com/wuzekang/samara).
 pub struct EffectContextGuard {
     // Held only for its `Drop` impl: dropping the samara guard restores the
     // previous tracking context. Never read otherwise.
@@ -71,7 +89,24 @@ pub struct EffectContextGuard {
     _marker: PhantomData<*const ()>,
 }
 
-/// Create an effect that re-runs on dependency changes.
+/// Create an effect that re-runs on dependency changes: the closure runs
+/// immediately in a tracking context, subscribes to whatever it reads, and
+/// re-runs when those values change. [`Effect::dispose`] stops it.
+///
+/// Wraps [`samara_signals::effect`](https://github.com/wuzekang/samara).
+///
+/// # Examples
+///
+/// ```
+/// use rsconnect::{effect, signal};
+///
+/// let count = signal(0);
+/// effect(move || println!("Counter value: {}", count.get()));
+/// // LOGS: Counter value: 0
+///
+/// count.set(1);
+/// // LOGS: Counter value: 1
+/// ```
 #[track_caller]
 pub fn effect<F: FnMut() + 'static>(effect: F) -> Effect {
     crate::dispose::note_thread_usage();
@@ -80,6 +115,8 @@ pub fn effect<F: FnMut() + 'static>(effect: F) -> Effect {
 
 /// Create an effect whose self-writes cascade: when its body writes a
 /// signal it depends on, it re-runs until the graph settles.
+///
+/// Wraps [`samara_signals::effect_recursive`](https://github.com/wuzekang/samara).
 #[track_caller]
 pub fn effect_recursive<F: FnMut() + 'static>(effect: F) -> Effect {
     crate::dispose::note_thread_usage();
@@ -87,6 +124,8 @@ pub fn effect_recursive<F: FnMut() + 'static>(effect: F) -> Effect {
 }
 
 /// Run `f` immediately as a tracked reactive operation.
+///
+/// Wraps [`samara_signals::trigger`](https://github.com/wuzekang/samara).
 #[track_caller]
 pub fn trigger<F: Fn() + 'static>(f: F) {
     crate::dispose::note_thread_usage();
@@ -96,7 +135,33 @@ pub fn trigger<F: Fn() + 'static>(f: F) {
 /// Run `f` without dependency tracking: signal reads inside `f` do not
 /// subscribe the current effect or scope. The current scope is preserved,
 /// so reactive values created inside `f` are still owned by the enclosing
-/// scope; only tracking is suspended.
+/// scope; only tracking is suspended. Use it when a reaction modifies a
+/// value it reads, so the modification cannot re-trigger the reaction in a
+/// loop.
+///
+/// Wraps [`samara_signals::untrack`](https://github.com/wuzekang/samara).
+///
+/// # Examples
+///
+/// ```
+/// use rsconnect::{effect, signal, untrack};
+///
+/// let first_name = signal("John");
+/// let last_name = signal("Smith");
+///
+/// effect(move || {
+///     // `first_name` is read untracked, so changing it does not re-run the effect.
+///     let first = untrack(|| first_name.get());
+///     println!("{} {}", first, last_name.get());
+/// });
+/// // LOGS: John Smith
+///
+/// first_name.set("Kevin");
+/// // (nothing is logged)
+///
+/// last_name.set("Doe");
+/// // LOGS: Kevin Doe
+/// ```
 pub fn untrack<F, R>(f: F) -> R
 where
     F: FnOnce() -> R,
@@ -108,51 +173,112 @@ where
 ///
 /// Inside an effect body this is that effect. Inside a plain scope it is
 /// the scope node. Outside any reactive context it is `None`.
+///
+/// Wraps [`samara_signals::current_effect`](https://github.com/wuzekang/samara).
 pub fn current_effect() -> Option<Effect> {
     samara_signals::current_effect().map(Effect::from_inner)
 }
 
-/// Register a cleanup callback to be called when the current scope is
-/// destroyed. Callbacks run in LIFO order.
+/// Register a callback for the end of the current execution session.
 ///
-/// A scope is destroyed either by an explicit [`Scope::dispose`](crate::Scope::dispose), by the
-/// disposal of an enclosing scope or effect, or — if it is never disposed
-/// explicitly — by the thread-exit cleanup when the thread that created it
-/// ends (see the [`dispose`](crate) module docs: the cleanup runs while the
-/// reactive system is still alive, so callbacks fire normally). Callbacks
-/// should therefore be written to be safe to run at thread exit.
+/// Inside an effect, cleanup callbacks fire at the end of each run, right
+/// before the next re-run, and once more when the effect is disposed. Inside
+/// a scope, they fire in reverse registration order when the scope is
+/// disposed: by an explicit [`Scope::dispose`](crate::Scope::dispose), by
+/// the disposal of an enclosing scope or effect, or, if it is never disposed
+/// explicitly, by the thread-exit cleanup when the thread that created it
+/// ends. That cleanup runs while the reactive system is still alive, so
+/// callbacks fire normally; write them to be safe at thread exit.
+///
+/// Wraps [`samara_signals::on_cleanup`](https://github.com/wuzekang/samara).
 ///
 /// # Panics
 ///
-/// Panics if called outside of any reactive scope (effect or scope).
+/// Panics if called outside any reactive scope (effect or scope).
+///
+/// # Examples
+///
+/// ```
+/// use rsconnect::{effect, on_cleanup, signal};
+///
+/// let a = signal(100);
+///
+/// let handle = effect(move || {
+///     let value = a.get();
+///     println!("setup {}", value);
+///     on_cleanup(move || println!("cleanup {}", value));
+/// });
+/// // LOGS: setup 100
+///
+/// a.set(200);
+/// // LOGS: cleanup 100
+/// // LOGS: setup 200
+///
+/// handle.dispose();
+/// // LOGS: cleanup 200
+/// ```
 pub fn on_cleanup<F: FnOnce() + 'static>(f: F) {
     samara_signals::on_cleanup(f);
 }
 
-/// Begin a batch: notifications are deferred until [`end_batch`].
+/// Begin a batch: notifications are deferred until [`end_batch`]. Batches
+/// are depth-counted; only the outermost one flushes. [`run_action`] is the
+/// preferred way to batch.
+///
+/// Wraps [`samara_signals::start_batch`](https://github.com/wuzekang/samara).
 pub fn start_batch() {
     samara_signals::start_batch();
 }
 
-/// End the current batch, flushing deferred notifications.
+/// End the current batch, flushing deferred notifications if this is the
+/// outermost one.
+///
+/// Wraps [`samara_signals::end_batch`](https://github.com/wuzekang/samara).
 pub fn end_batch() {
     samara_signals::end_batch();
 }
 
 /// Run `f` inside a batch (an "action"): notifications triggered by
 /// mutations inside `f` are deferred until the action completes, so effects
-/// observe a consistent state and flush exactly once.
+/// observe a consistent state and flush exactly once. Batches are
+/// depth-counted, so nested calls compose: only the outermost one flushes.
+/// The closure's return value passes through.
 ///
-/// Batches are depth-counted, so nested `run_action` calls compose: only
-/// the outermost one flushes.
+/// Built on [`samara_signals::start_batch`](https://github.com/wuzekang/samara)
+/// and `end_batch`; prefer this over manual batching.
 ///
 /// # Panics
 ///
 /// If `f` panics, the batch is left open (`end_batch` never runs). This is
 /// deliberate: a panic mid-mutation already leaves the reactive graph in a
 /// dirty state (see samara's `signal_update` value swap), and the process
-/// is expected to crash rather than recover — flushing effects against a
+/// is expected to crash rather than recover. Flushing effects against a
 /// corrupted graph during unwinding would only compound the damage.
+///
+/// # Examples
+///
+/// ```
+/// use rsconnect::{effect, run_action, signal};
+///
+/// let count = signal(0);
+///
+/// effect(move || println!("Counter value: {}", count.get()));
+/// // LOGS: Counter value: 0
+///
+/// count.set(1);
+/// // LOGS: Counter value: 1 (each write notifies on its own)
+///
+/// count.set(2);
+/// // LOGS: Counter value: 2
+///
+/// run_action(|| {
+///     count.set(3);
+///     count.set(4);
+///     println!("Inside action, all changes batched.");
+/// });
+/// // LOGS: Inside action, all changes batched.
+/// // LOGS: Counter value: 4 (the effect runs once)
+/// ```
 pub fn run_action<F, R>(f: F) -> R
 where
     F: FnOnce() -> R,
@@ -164,12 +290,17 @@ where
 }
 
 /// Returns the current counts of `(nodes, links)` in the reactive system.
+/// Useful for verifying that disposal returns the graph to its baseline.
+///
+/// Wraps [`samara_signals::count`](https://github.com/wuzekang/samara).
 pub fn count() -> (usize, usize) {
     samara_signals::count()
 }
 
 /// Serialize the reactive graph to a JSON string (debug builds include
 /// node kinds and creation locations).
+///
+/// Wraps [`samara_signals::serialize`](https://github.com/wuzekang/samara).
 pub fn serialize() -> String {
     samara_signals::serialize()
 }

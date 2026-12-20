@@ -1,24 +1,55 @@
 //! # rsconnect
 //!
-//! Our own reactive abstractions over [`samara_signals`].
+//! Fine-grained, signals-based reactive state for Rust. `rsconnect` wraps the
+//! [samara](https://github.com/wuzekang/samara) engine with its own types:
+//! nothing from samara is re-exported, every public type and function here
+//! delegates to `samara_signals` internally, and no samara type appears in
+//! this crate's API, so the engine can be upgraded or replaced without
+//! touching downstream code.
 //!
-//! Nothing from samara is re-exported: every public type and function here
-//! is defined in this crate and delegates to samara internally. samara's
-//! types never appear in our public API, so the underlying implementation
-//! can be swapped (e.g. once the thread-safety fix is merged upstream, or
-//! replaced entirely) without touching downstream code.
+//! Reactive structs are the most convenient way to use the library. The
+//! companion crate `rsconnect_macros` provides the `#[reactive]` and
+//! `#[reactive_derived]` attributes:
 //!
+//! ```
+//! use rsconnect_macros::{reactive, reactive_derived};
+//!
+//! #[reactive(visionary, visionary_derived)]
+//! struct Visionary {
+//!     name: String,
+//!     last_name: String,
+//! }
+//!
+//! #[reactive_derived(visionary_derived, visionary)]
+//! trait VisionaryDerived {
+//!     fn full_name(&self) -> String {
+//!         format!("{} {}", *self.get_name(), *self.get_last_name())
+//!     }
+//! }
+//!
+//! fn main() {
+//!     let visionary = visionary::Reactive::new(Visionary {
+//!         name: "Ada".to_string(),
+//!         last_name: "Lovelace".to_string(),
+//!     });
+//!
+//!     println!("{} was a visionary", *visionary.get_full_name());
+//!     // LOGS: Ada Lovelace was a visionary
+//! }
+//! ```
+//!
+//! The rest of `rsconnect` (signals, derived values, effects, scopes, async
+//! resources) is there when you want to work with the primitives directly.
 //! The exported surface mirrors samara's public interface one-to-one:
 //!
-//! - [`signal::Signal`] and guards, [`signal::signal`]
-//! - [`computed::Computed`], [`computed::memo`], [`computed::computed`]
-//! - [`effect::Effect`], [`effect::effect`], batching, [`effect::run_action`], [`effect::untrack`], …
-//! - [`scope::Scope`], [`scope::scope`], [`scope::scope_with`], [`scope::scoped`], …
-//! - [`future::Resource`], [`future::resource`], [`future::spawn`], …
-//! - [`provide_context`], [`use_context`], [`has_context`], [`has_local_context`]
-//! - [`NodeKey`], [`LinkKey`], [`Location`]
-//!
-//! New abstractions built on top of these primitives can be added here.
+//! - Signals: [`Signal`], [`signal`]
+//! - Derived values: [`Computed`], [`ComputedRef`], [`memo`], [`computed`]
+//! - Effects and batching: [`Effect`], [`effect`], [`effect_recursive`],
+//!   [`run_action`], [`start_batch`], [`end_batch`], [`untrack`], [`trigger`]
+//! - Scopes: [`Scope`], [`scope`], [`scope_with`], [`scoped`], [`cleanup`]
+//! - Context: [`provide_context`], [`use_context`], [`has_context`], [`has_local_context`]
+//! - Async: [`Resource`], [`resource`], [`spawn`], [`join`], [`poll`]
+//! - Introspection: [`NodeKey`], [`LinkKey`], [`Location`], [`count`], [`serialize`]
 
 mod computed;
 mod context;

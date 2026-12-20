@@ -16,3 +16,6 @@ syn = { version = "2.0.119", features = ["full", "fold"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
+# The macros generate code that refers to `rsconnect::*`; the dev-dependency
+# makes that resolvable in the doctests below.
+rsconnect = { path = "../rsconnect", version = "0.3.0" }
