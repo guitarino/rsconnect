@@ -4,15 +4,15 @@
 //!
 //! Note: samara does not export its `ComputedRef` guard type — it is only
 //! reachable through `Computed::read`/`peek`. To keep our guards nameable
-//! (so they can appear in type positions and struct fields) without the
-//! per-guard heap allocation of a `Box<dyn>` adapter, [`ComputedRef`] holds
-//! the `Computed` and re-derives a reference into the node's value storage
-//! on each deref. This mirrors what samara's own guard does internally; the
-//! single `unsafe` expression is documented with its full safety contract
-//! below.
+//! (so they can appear in type positions and struct fields), [`ComputedRef`]
+//! stores samara's guard inline via `inline_dyn::InlineDyn`, erasing it
+//! behind `dyn Deref`. samara's guard is a thin `NodeKey` wrapper that fits
+//! the default pointer-sized inline storage, so guards are allocation-free;
+//! should a future samara grow the guard, the size check fails at compile
+//! time. No `unsafe` is involved in this crate.
 
 use crate::types::Location;
-use std::marker::PhantomData;
+use inline_dyn::InlineDyn;
 use std::ops::Deref;
 
 /// Derived value recomputed from its dependencies.
@@ -54,8 +54,7 @@ impl<T: 'static> Computed<T> {
     pub fn read(&self) -> ComputedRef<'_, T> {
         self.inner.track();
         ComputedRef {
-            computed: *self,
-            _marker: PhantomData,
+            guard: inline_dyn::inline_dyn!(self.inner.peek()),
         }
     }
 
@@ -63,8 +62,7 @@ impl<T: 'static> Computed<T> {
     /// if dirty.
     pub fn peek(&self) -> ComputedRef<'_, T> {
         ComputedRef {
-            computed: *self,
-            _marker: PhantomData,
+            guard: inline_dyn::inline_dyn!(self.inner.peek()),
         }
     }
 }
@@ -112,58 +110,50 @@ where
 /// Nameable like any other guard type: it can be bound, passed around, and
 /// stored in struct fields. Dropping it releases nothing (the borrow bookkeeping
 /// lives in samara's node); it is a pure read view.
+///
+/// samara's guard type is not nameable outside its crate, so it is stored
+/// type-erased behind `dyn Deref` in inline storage: no heap allocation, at
+/// the cost of a fixed pointer-sized field. The concrete guard is samara's
+/// thin `NodeKey` wrapper, which fits the default storage; a too-small guard
+/// is a compile error, not undefined behavior.
 pub struct ComputedRef<'a, T> {
-    computed: Computed<T>,
-    _marker: PhantomData<&'a T>,
-}
-
-impl<T: 'static> ComputedRef<'_, T> {
-    /// Pointer to the node's current value storage, refreshed if dirty and
-    /// without registering a dependency.
-    fn value_ptr(&self) -> *const T {
-        // samara's guard type is not nameable outside its crate, but its
-        // value is: peek() returns it, inference lets us deref it here, and
-        // we keep only the raw pointer to the underlying storage. The
-        // intermediate borrow ends with this function.
-        let tmp = self.computed.inner.peek();
-        let r: &T = &tmp;
-        r as *const T
-    }
+    guard: InlineDyn<dyn Deref<Target = T> + 'a>,
 }
 
 impl<T: 'static> Deref for ComputedRef<'_, T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
-        // SAFETY:
-        //
-        // `value_ptr` points into the computed node's value storage, owned by
-        // samara's thread-local reactive graph (heap storage inside its
-        // slotmap) — not a stack temporary. Samara's own unexported guard
-        // performs exactly this operation: its `Deref` fetches the value from
-        // node storage and returns `&*value`; guards are stateless and re-read
-        // storage on every deref. We rely on three properties:
-        //
-        // 1. Liveness: `value_ptr` re-resolves the node on EVERY deref via
-        //    samara's lookup, which panics on a disposed node ("Computed
-        //    accessed after cleanup"). A `ComputedRef` used after its owning
-        //    scope was disposed therefore panics with a clear message rather
-        //    than reading freed memory; the pointer is always derived fresh
-        //    from a node that is alive at deref time.
-        // 2. No concurrent mutation or free: the reactive graph is
-        //    thread-local and every handle is `!Send`/`!Sync` (samara pins
-        //    handles to their creating thread via a `PhantomData<*const ()>`
-        //    marker, mirrored by our `_marker`). Nothing can mutate or free
-        //    the storage between `value_ptr` and this deref.
-        // 3. The intermediate borrow inside `value_ptr` ends there; only a
-        //    raw pointer into graph-owned storage crosses the boundary, and
-        //    that storage outlives the deref as long as the node lives
-        //    (property 1).
-        //
-        // Known hazard (identical to samara's own guards): a `&T` obtained
-        // from a deref must not be held across disposal of the owning scope.
-        // Our `'a` is a PhantomData marker, not an enforced borrow, exactly
-        // as in samara.
-        unsafe { &*self.value_ptr() }
+        &self.guard
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Install assert_no_alloc's allocator for this crate's unit-test binary;
+    // it only forbids allocation inside `assert_no_alloc` zones, so the other
+    // tests are unaffected. (The crate's default `disable_release` feature
+    // makes the checks no-ops in release builds, hence the cfg.)
+    #[cfg(debug_assertions)]
+    #[global_allocator]
+    static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
+    /// Creating and dereferencing a [`ComputedRef`] must not allocate: the
+    /// samara guard lives inline in pointer-sized storage. The node is
+    /// primed first so that its one-time evaluation happens outside the
+    /// no-alloc zone (a user getter may allocate; that is not the guard's
+    /// doing).
+    #[test]
+    fn computed_ref_creation_and_deref_do_not_allocate() {
+        let c = super::computed(|_prev: Option<i32>| 42);
+        assert_eq!(*c.read(), 42);
+
+        assert_no_alloc::assert_no_alloc(|| {
+            for _ in 0..100 {
+                // creation + deref + drop of the guard
+                assert_eq!(*c.peek(), 42);
+                assert_eq!(*c.read(), 42);
+            }
+        });
     }
 }

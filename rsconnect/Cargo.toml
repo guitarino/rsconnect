@@ -5,8 +5,10 @@ edition = "2024"
 
 [dependencies]
 samara-signals = "0.2.1"
+inline_dyn = "0.2"
 
 [dev-dependencies]
+assert_no_alloc = "1"
 futures = "0.3.34"
 # The macros are used by the integration tests only; the lib itself never
 # references them, so they are not a regular dependency.
