@@ -78,8 +78,8 @@ Or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-rsconnect = "0.1"
-rsconnect_macros = "0.1"
+rsconnect = "0.3"
+rsconnect_macros = "0.3"
 ```
 
 Both crates belong in your dependencies: the macros crate generates code that refers to `rsconnect::*`, so the runtime crate must be present next to it. `rsconnect_macros` is the crate you touch day to day; `rsconnect` provides the primitives and the engine behind them.

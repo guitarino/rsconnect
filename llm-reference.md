@@ -4,8 +4,8 @@ Use `rsconnect` to write business logic declaratively, especially for interactiv
 
 ## Facts
 
-- Crates: `rsconnect` 0.1 (primitives: signals, computeds, effects, scopes, context, async resources) and `rsconnect_macros` 0.1 (proc macros). Generated code references `rsconnect::*`, so both must be dependencies.
-- Engine: wraps `samara-signals` 0.2.1 (push-pull propagation, glitch-free updates, memo equality short-circuiting). No samara type appears in rsconnect's public API; the wrapper is swappable.
+- Crates: `rsconnect` (primitives: signals, computeds, effects, scopes, context, async resources) and `rsconnect_macros` (proc macros). Generated code references `rsconnect::*`, so both must be dependencies.
+- Engine: wraps `samara-signals` (push-pull propagation, glitch-free updates, memo equality short-circuiting). No samara type appears in rsconnect's public API; the wrapper is swappable.
 - Single-threaded: every handle is `!Send + !Sync`; each thread has its own independent graph. Misuse (use-after-dispose, borrow conflicts, dependency cycles) panics with explicit messages in debug and release.
 - Effects notify synchronously by default; `run_action` batches (depth-counted, only outermost flushes).
 

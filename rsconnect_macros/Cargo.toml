@@ -1,6 +1,6 @@
 [package]
 name = "rsconnect_macros"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 # The workspace-root README documents both crates; point at it so the same
 # file ships with either package.

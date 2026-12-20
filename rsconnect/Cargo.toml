@@ -1,6 +1,6 @@
 [package]
 name = "rsconnect"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 # The workspace-root README documents both crates; point at it so the same
 # file ships with either package.
@@ -15,4 +15,4 @@ assert_no_alloc = "1"
 futures = "0.3.34"
 # The macros are used by the integration tests only; the lib itself never
 # references them, so they are not a regular dependency.
-rsconnect_macros = { path = "../rsconnect_macros", version = "0.1.0" }
+rsconnect_macros = { path = "../rsconnect_macros", version = "0.3.0" }
