@@ -7,7 +7,7 @@ edition = "2024"
 samara-signals = "0.2.1"
 
 [dev-dependencies]
-futures = "0.3"
+futures = "0.3.34"
 # The macros are used by the integration tests only; the lib itself never
 # references them, so they are not a regular dependency.
 rsconnect_macros = { path = "../rsconnect_macros", version = "0.1.0" }
