@@ -1,0 +1,122 @@
+# rsconnect: LLM reference
+
+Use `rsconnect` to write business logic declaratively, especially for interactive applications. Describe state and the relationships between values once (struct fields, trait methods); the reactive graph tracks dependencies automatically, keeps derived values consistent, and re-runs effects on change. This removes manual invalidation code and the stale-state bugs it causes.
+
+## Facts
+
+- Crates: `rsconnect` 0.1 (primitives: signals, computeds, effects, scopes, context, async resources) and `rsconnect_macros` 0.1 (proc macros). Generated code references `rsconnect::*`, so both must be dependencies.
+- Engine: wraps `samara-signals` 0.2.1 (push-pull propagation, glitch-free updates, memo equality short-circuiting). No samara type appears in rsconnect's public API; the wrapper is swappable.
+- Single-threaded: every handle is `!Send + !Sync`; each thread has its own independent graph. Misuse (use-after-dispose, borrow conflicts, dependency cycles) panics with explicit messages in debug and release.
+- Effects notify synchronously by default; `run_action` batches (depth-counted, only outermost flushes).
+
+## Complete example
+
+```rust
+use rsconnect::{effect, run_action};
+use rsconnect_macros::{reactive, reactive_derived};
+
+#[reactive(business, business_derived)]
+struct Business {
+    item_price_dollar: f32,
+    items_sold: u32,
+    item_cost_dollar: f32,
+    items_produced: u32,
+}
+
+#[reactive_derived(business_derived, business)]
+trait BusinessDerived {
+    fn total_revenue_dollar(&self) -> f32 {
+        (*self.get_items_sold() as f32) * *self.get_item_price_dollar()
+    }
+    fn total_cost_dollar(&self) -> f32 {
+        (*self.get_items_produced() as f32) * *self.get_item_cost_dollar()
+    }
+    fn profit_dollar(&self) -> f32 {
+        *self.get_total_revenue_dollar() - *self.get_total_cost_dollar()
+    }
+}
+
+let mut b = business::Reactive::new(Business {
+    item_price_dollar: 20.0, items_sold: 6, item_cost_dollar: 10.0, items_produced: 10,
+});
+assert_eq!(*b.get_profit_dollar(), 20.0); // 120 revenue - 100 cost
+
+let handle = effect({ let b = b.clone(); move || println!("{}", *b.get_profit_dollar()) });
+// runs immediately: prints 20
+
+run_action(|| {
+    b.change_item_price_dollar(|p| *p = 30.0);
+    b.change_items_sold(|s| *s = 7);
+});
+// effect re-runs once: 210 - 100 = 110
+
+handle.dispose();
+drop(b); // disposes the object's scope; graph returns to baseline
+```
+
+## `#[reactive(module_name, derived_paths...)]` on a struct
+
+- Argument: module ident, then zero or more derived module paths (comma-separated, no trailing comma). Path forms: `path`, `path -> <Generics>`.
+- Generates, next to the struct:
+  - `mod module_name` with private `ReactiveData` (one `rsconnect::Signal<T>` per field + owned `rsconnect::Scope`; `Drop` disposes it), public `Reactive` (holds `Rc<ReactiveData>`; `Clone` is a reference-count increment only, `downgrade() -> ReactiveWeak`, `Drop`-safe moves, `Box`-stable) and `ReactiveWeak` (`upgrade() -> Option<Reactive>`). Implements `rsconnect::ReactiveSource`.
+  - On `Reactive`: `new(init: YourStruct) -> Self`; per field `get_<field>(&self) -> SignalReadGuard<'_, T>` and `change_<field>(&mut self, F: Fn(&mut T))`; per wired derived path `derived_<last_segment>(&self) -> &path::Struct<...>`; construction wires derived structs after the reactive object.
+- Accessor visibility equals field visibility: make fields `pub` for cross-module access.
+- Struct generics are carried through everything generated.
+- Field types need `'static`; `change_*` mutates in place via `&mut T`, so no `Clone` needed.
+
+## `#[reactive_derived(derived_module_name, reactive_paths...)]` on a trait
+
+- Trait constraints: functions only; exactly one `&self` parameter (no mut, no type annotation); concrete return type (no `impl Trait`); default body required.
+- Argument: module ident, then one or more reactive paths. Path forms: `path`; `path -> <Generics>` (restates the reactive's generic params); `path -> <Generics> -> <PassedGenerics>` (passes args to associated types).
+- Generates:
+  - The trait redefined with `get_<fn>(&self) -> rsconnect::ComputedRef<'_, R>` per method, implemented on every listed reactive path.
+  - `mod derived_module_name` with `Struct` (one `rsconnect::Computed` memo per method + owned scope, `Drop` disposes) and private bridge traits (`Calculation`, `ReturnedTypes`). Memos capture weak handles via `ReactiveSource`.
+  - Multiple reactive structs may list the same derived trait; instances are independent.
+- Memo bodies (the original defaults) may call field getters, other derived getters (same or other modules), and nested reactive struct getters.
+
+## Naming conventions
+
+| You write | Generated |
+|---|---|
+| struct field `foo` | `get_foo() -> SignalReadGuard<'_, T>`, `change_foo(\|&mut T\|)` |
+| trait method `foo` | `get_foo() -> ComputedRef<'_, R>` (memo) |
+| `#[reactive(m, d)]` | module `m::Reactive`, accessor `derived_d()` |
+| `#[reactive_derived(d, r)]` | module `d::Struct`, trait getters on `r::Reactive` |
+
+Deref guards to read values: `*x.get_foo()` yields the value itself; method calls resolve through the guard automatically (`x.get_children().len()`, no `*` needed).
+
+## rsconnect primitives
+
+Signals: `signal(initial: T) -> Signal<T>` (Copy handle). Methods: `get() -> T` (tracked, clones, needs `T: Clone + 'static`), `read()`/`peek()` -> `SignalReadGuard` (tracked borrow / borrow-check without tracking; deref to `T`), `get_untracked() -> T`, `set(T)`, `set_silent(T)` (no notification; dependents stay stale), `update(|&mut T|)` (in-place + notify), `with(|&T| -> O) -> O` (callback borrow, no tracking, no clone), `write() -> SignalWriteGuard` (notify on drop), `toggle()` (bool), `track()`, `exists()`, `key() -> NodeKey`, `created_at() -> Location`. Temporary guards release at statement end; a guard bound to a local holds the borrow until scope end and blocks writes meanwhile (panics).
+
+Derived: `memo(getter: Fn() -> T) -> Computed<T>` (needs `T: PartialEq`; lazy; propagates only when result changes) and `computed(getter: Fn(Option<T>) -> T)` (gets previous value; no equality check). `Computed<T>` (Copy): `read()`/`peek() -> ComputedRef<'_, T>` (tracked/untracked borrow view; nameable, no heap allocation, derefs to `T`), `get() -> T` (tracked, clones), `track()`. Tracking is dynamic per evaluation: branches stop depending on values they no longer read.
+
+Effects: `effect(F: FnMut() + 'static) -> Effect` (runs immediately, tracks reads, re-runs on change; Copy; `dispose()`, `key()`). Effects own what they create: nested effects are disposed after each run and rebuilt on the next. `effect_recursive` cascades to fixpoint when the body writes signals it depends on. `Effect::enter_context()` for manual tracking contexts.
+
+Batching: `run_action(f) -> R` (batch + return closure result; preferred), `start_batch()`/`end_batch()` (manual pair; a panic leaves the batch open). Nested actions compose; only the outermost flushes. Writing one signal inside another's update closure without batching panics (mid-write reads); `run_action` fixes it.
+
+Tracking control: `untrack(f) -> R` (no dependency tracking; current scope preserved), `trigger(f)` (run immediately as tracked operation), `current_effect() -> Option<Effect>`.
+
+Scopes: `scope(f) -> Scope` (owns everything created during `f`; `dispose()` cascades to nested scopes/effects), `scope_with(f) -> (T, Scope)` (returns `f`'s result too), `scoped(f) -> impl Fn(T) -> (U, Scope)` (fresh child scope per call; parent captured at `scoped` call time). `Scope`: `dispose()`, `run(f)`, `new(NodeKey)`, `key()`; Copy, Eq/Ord/Hash. `current_scope()` (innermost executing scope; root outside any context), `root_scope()`, `cleanup()` (run pending cleanup). `on_cleanup(f)`: fires at end of current execution session (scope: on dispose, reverse registration order; effect: end of each run and on dispose; nested: deepest first). Panics outside any reactive scope. Callbacks must be safe at thread exit: undisposed graphs get a full cleanup when their thread ends, while the system is still alive.
+
+Context: `provide_context<T: 'static>(T)` (one value per type in current scope; re-provide overwrites; child scopes see it), `use_context<T: 'static + Clone>() -> Option<T>` (walks parents), `has_context<T>() -> bool` (self or parents), `has_local_context<T>() -> bool` (self only).
+
+Async: `resource(func: Fn() -> Fut) -> Resource<T>` (closure runs synchronously per fetch; signals read inside become deps; dep change aborts in-flight future and refetches; fields `value: Signal<Option<T>>`, `loading: Signal<bool>`; `value` keeps previous result while refetching; errors unmodeled, make `T` a `Result`). `spawn(F: Future<Output = ()>)` (queue task on thread-local single-threaded executor), `join()` (run all pending tasks), `poll()` (poll once). Drive from any runtime running local futures (e.g. `futures::executor::block_on(join())`).
+
+Introspection: `count() -> (usize, usize)` ((nodes, links); assert baseline after drops to verify disposal), `serialize() -> String` (JSON graph; debug includes kinds + creation locations), `NodeKey`/`LinkKey` (opaque IDs, thread-local graph scope only), `Location` (debug creation location; unit in release), `ReactiveSource` (weak bridge: `downgrade()`/`from_weak()`; implemented by every generated `Reactive`; memos use weak handles so the graph never keeps an object alive).
+
+## Gotchas
+
+1. Read with `*x.get_foo()` (deref the guard); `change_foo` needs `&mut` on the reactive handle.
+2. Clone the reactive struct inside the effect's setup block (`effect({ let x = x.clone(); move || ... })`); the effect keeps the object alive by design.
+3. Wrap multi-write and nested-reactive mutations in `run_action`; unbatched nested writes panic on mid-write reads.
+4. Dropping the last `Reactive` reference disposes its scope and nested graph; `rsconnect::count()` verifies return to baseline.
+5. `memo` propagates only on actual change (`PartialEq`); `computed` always propagates and receives the previous value.
+6. `set_silent` overwrites without notifying: dependents keep stale values until something else invalidates them.
+7. Effects run on creation; their cleanup callbacks fire before each re-run and on dispose (LIFO within a scope, deepest scope first across nesting).
+8. `on_cleanup` outside any scope/effect panics.
+9. One context value per type; `use_context` requires `Clone` and walks parents.
+10. `pub` fields are required for accessors used from other modules (visibility propagates to generated methods).
+11. Generic structs/traits need generics restated on the attributes (`-> <...>` forms); see the repo's integration tests for full forms.
+12. Handles never cross threads (`!Send + !Sync`); rebuild reactive state per thread.
+13. Avoid `super::` in attribute paths (`#[reactive]` derived paths and `#[reactive_derived]` reactive paths): generated code lives inside a new module, so `super::` resolves there rather than at the attribute site. Use plain or `crate::` paths.

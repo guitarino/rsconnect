@@ -2,6 +2,9 @@
 name = "rsconnect"
 version = "0.1.0"
 edition = "2024"
+# The workspace-root README documents both crates; point at it so the same
+# file ships with either package.
+readme = "../README.md"
 
 [dependencies]
 samara-signals = "0.2.1"
