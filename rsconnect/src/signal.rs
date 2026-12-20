@@ -7,6 +7,20 @@ use std::fmt::Debug;
 use std::marker::PhantomData;
 use std::ops::{AddAssign, Deref, DerefMut};
 
+/// Whether a tracked read could register a dependency right now: samara
+/// reports the active subscriber (the effect, computed, or scope node whose
+/// evaluation is in flight), and `None` means no evaluation is running.
+///
+/// samara's tracking path consumes the read signal's dirty marker even when
+/// no subscriber ends up registered (the marker feeds dependent memos' stale
+/// checks). Reads performed outside any tracking context therefore go
+/// through the untracked paths instead: they register nothing anyway, and
+/// leaving the marker in place keeps dependent memos able to recompute.
+#[inline]
+fn tracking_active() -> bool {
+    samara_signals::current_effect().is_some()
+}
+
 /// Reactive state container: reads are tracked by the active effect, writes
 /// invalidate dependents. A cheap `Copy` handle; cloning only copies the
 /// handle, never the value.
@@ -39,9 +53,17 @@ impl<T> Copy for Signal<T> {}
 impl<T: 'static + Clone> Signal<T> {
     /// Read the current value, tracking it as a dependency and cloning it.
     ///
-    /// Wraps [`samara_signals::Signal::get`](https://github.com/wuzekang/samara).
+    /// Outside any effect context there is no subscriber to register, so the
+    /// read is performed untracked. This matters: samara's tracked-read path
+    /// consumes the signal's dirty marker even when nothing subscribes, which
+    /// can leave a dependent memo unable to detect that its dependency
+    /// changed. Wraps [`samara_signals::Signal::get`](https://github.com/wuzekang/samara).
     pub fn get(&self) -> T {
-        self.inner.get()
+        if tracking_active() {
+            self.inner.get()
+        } else {
+            self.inner.get_untracked()
+        }
     }
 
     /// Read the current value without tracking a dependency, cloning it.
@@ -100,9 +122,15 @@ impl<T: 'static> Signal<T> {
 
     /// Register this signal as a dependency of the active effect.
     ///
+    /// Does nothing outside an effect context: with no active subscriber
+    /// there is nothing to register, and samara's tracking path would
+    /// otherwise consume the signal's dirty marker for nothing.
+    ///
     /// Wraps [`samara_signals::Signal::track`](https://github.com/wuzekang/samara).
     pub fn track(&self) {
-        self.inner.track();
+        if tracking_active() {
+            self.inner.track();
+        }
     }
 
     /// Borrow-check without tracking dependencies.
@@ -118,11 +146,19 @@ impl<T: 'static> Signal<T> {
     /// Borrow-check and track, returning a read guard that dereferences to
     /// the value.
     ///
+    /// Outside any effect context the guard is untracked (a plain borrow
+    /// check), because tracking there registers no dependency but still
+    /// consumes the signal's dirty marker.
+    ///
     /// Wraps [`samara_signals::Signal::read`](https://github.com/wuzekang/samara).
     pub fn read(&self) -> SignalReadGuard<'_, T> {
-        SignalReadGuard {
-            inner: self.inner.read(),
-            _marker: PhantomData,
+        if tracking_active() {
+            SignalReadGuard {
+                inner: self.inner.read(),
+                _marker: PhantomData,
+            }
+        } else {
+            self.peek()
         }
     }
 
@@ -224,11 +260,21 @@ impl<T> SignalReadGuard<'_, T> {
     /// Borrow the node identified by `node` for reading and track it as a
     /// dependency, panicking if it is currently borrowed for writing.
     ///
+    /// Outside any effect context the guard is untracked: tracking there
+    /// registers no dependency but still consumes the signal's dirty marker.
+    ///
     /// Wraps [`samara_signals::SignalReadGuard::new`](https://github.com/wuzekang/samara).
     pub fn new(node: NodeKey) -> Self {
-        Self {
-            inner: samara_signals::SignalReadGuard::new(node.to_inner()),
-            _marker: PhantomData,
+        if tracking_active() {
+            Self {
+                inner: samara_signals::SignalReadGuard::new(node.to_inner()),
+                _marker: PhantomData,
+            }
+        } else {
+            Self {
+                inner: samara_signals::SignalReadGuard::new_untracked(node.to_inner()),
+                _marker: PhantomData,
+            }
         }
     }
 
