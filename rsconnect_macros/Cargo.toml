@@ -2,6 +2,10 @@
 name = "rsconnect_macros"
 version = "0.3.0"
 edition = "2024"
+description = "Signals-based reactive objects for state management in Rust (macros)"
+license = "MIT"
+repository = "https://github.com/guitarino/rsconnect"
+keywords = ["macros", "reactive", "proc-macro", "signals", "state"]
 # The workspace-root README documents both crates; point at it so the same
 # file ships with either package.
 readme = "../README.md"
@@ -17,5 +21,7 @@ syn = { version = "2.0.119", features = ["full", "fold"] }
 [dev-dependencies]
 pretty_assertions = "1.4.1"
 # The macros generate code that refers to `rsconnect::*`; the dev-dependency
-# makes that resolvable in the doctests below.
-rsconnect = { path = "../rsconnect", version = "0.3.0" }
+# makes that resolvable in the doctests below. Path-only: cargo strips
+# dev-deps without a version when packaging, which breaks the publish-time
+# cycle between the two crates.
+rsconnect = { path = "../rsconnect" }

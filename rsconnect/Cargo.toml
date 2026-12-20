@@ -2,6 +2,10 @@
 name = "rsconnect"
 version = "0.3.0"
 edition = "2024"
+description = "Signals-based reactive objects for state management in Rust"
+license = "MIT"
+repository = "https://github.com/guitarino/rsconnect"
+keywords = ["reactive", "signals", "state-management", "observer", "state"]
 # The workspace-root README documents both crates; point at it so the same
 # file ships with either package.
 readme = "../README.md"
@@ -14,5 +18,7 @@ inline_dyn = "0.2"
 assert_no_alloc = "1"
 futures = "0.3.34"
 # The macros are used by the integration tests only; the lib itself never
-# references them, so they are not a regular dependency.
-rsconnect_macros = { path = "../rsconnect_macros", version = "0.3.0" }
+# references them, so they are not a regular dependency. Path-only: cargo
+# strips dev-deps without a version when packaging, which breaks the
+# publish-time cycle between the two crates.
+rsconnect_macros = { path = "../rsconnect_macros" }
