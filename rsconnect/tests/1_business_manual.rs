@@ -5,7 +5,7 @@ pub trait BusinessData: 'static {
 }
 
 mod business_file {
-    use super::{BusinessData, business_derived_file};
+    use super::{BusinessData, business_derived_file, business_metadata_file};
 
     // #[reactive(business, business_derived -> <Data::Address>)]
     // pub struct Business<Name: AsRef<str> + 'static, Data: BusinessData> {
@@ -15,6 +15,7 @@ mod business_file {
     //     pub items_produced: u32,
     //     pub name: Name,
     //     pub data: Data,
+    //     pub metadata: business_metadata_file::business_metadata::Reactive,
     // }
     pub struct Business<Name: AsRef<str> + 'static, Data: BusinessData> {
         pub item_price_dollar: f32,
@@ -23,6 +24,7 @@ mod business_file {
         pub items_produced: u32,
         pub name: Name,
         pub data: Data,
+        pub metadata: business_metadata_file::business_metadata::Reactive,
     }
 
     pub mod business {
@@ -35,6 +37,7 @@ mod business_file {
             signal_items_produced: rsconnect::Signal<u32>,
             signal_name: rsconnect::Signal<Name>,
             signal_data: rsconnect::Signal<Data>,
+            signal_metadata: rsconnect::Signal<business_metadata_file::business_metadata::Reactive>,
             pub(super) derived_business_derived:
                 std::cell::OnceCell<business_derived_file::business_derived::Struct<Data::Address>>,
         }
@@ -48,6 +51,7 @@ mod business_file {
                         signal_items_produced,
                         signal_name,
                         signal_data,
+                        signal_metadata,
                         derived_business_derived,
                     ),
                     scope,
@@ -59,6 +63,7 @@ mod business_file {
                         rsconnect::signal(init.items_produced),
                         rsconnect::signal(init.name),
                         rsconnect::signal(init.data),
+                        rsconnect::signal(init.metadata),
                         std::cell::OnceCell::new(),
                     )
                 });
@@ -70,6 +75,7 @@ mod business_file {
                     signal_items_produced,
                     signal_name,
                     signal_data,
+                    signal_metadata,
                     derived_business_derived,
                 }
             }
@@ -91,6 +97,12 @@ mod business_file {
             pub(super) fn get_data(&self) -> rsconnect::SignalReadGuard<'_, Data> {
                 self.signal_data.read()
             }
+            pub(super) fn get_metadata(
+                &self,
+            ) -> rsconnect::SignalReadGuard<'_, business_metadata_file::business_metadata::Reactive>
+            {
+                self.signal_metadata.read()
+            }
             pub(super) fn change_item_price_dollar<F: Fn(&mut f32)>(&self, change: F) {
                 self.signal_item_price_dollar.update(change)
             }
@@ -108,6 +120,20 @@ mod business_file {
             }
             pub(super) fn change_data<F: Fn(&mut Data)>(&self, change: F) {
                 self.signal_data.update(change)
+            }
+            pub(super) fn change_metadata<
+                F: Fn(&mut business_metadata_file::business_metadata::Reactive),
+            >(
+                &self,
+                change: F,
+            ) {
+                self.signal_metadata.update(change)
+            }
+            pub(super) fn get_mut_metadata(
+                &self,
+            ) -> rsconnect::ReactiveBorrowGuard<business_metadata_file::business_metadata::Reactive>
+            {
+                rsconnect::ReactiveBorrowGuard::new(&self.signal_metadata)
             }
         }
         impl<Name: AsRef<str> + 'static, Data: BusinessData> Drop for ReactiveData<Name, Data> {
@@ -188,6 +214,12 @@ mod business_file {
         pub fn get_data(&self) -> rsconnect::SignalReadGuard<'_, Data> {
             self.inner.get_data()
         }
+        pub fn get_metadata(
+            &self,
+        ) -> rsconnect::SignalReadGuard<'_, business_metadata_file::business_metadata::Reactive>
+        {
+            self.inner.get_metadata()
+        }
         pub fn change_item_price_dollar<F: Fn(&mut f32)>(&mut self, change: F) {
             self.inner.change_item_price_dollar(change)
         }
@@ -206,6 +238,18 @@ mod business_file {
         pub fn change_data<F: Fn(&mut Data)>(&mut self, change: F) {
             self.inner.change_data(change)
         }
+        pub fn change_metadata<F: Fn(&mut business_metadata_file::business_metadata::Reactive)>(
+            &mut self,
+            change: F,
+        ) {
+            self.inner.change_metadata(change)
+        }
+        pub fn get_mut_metadata(
+            &self,
+        ) -> rsconnect::ReactiveBorrowGuard<business_metadata_file::business_metadata::Reactive>
+        {
+            self.inner.get_mut_metadata()
+        }
         pub fn derived_business_derived(
             &self,
         ) -> &business_derived_file::business_derived::Struct<Data::Address> {
@@ -213,6 +257,124 @@ mod business_file {
                 .derived_business_derived
                 .get()
                 .expect("derived memos initialized in Reactive::new")
+        }
+    }
+}
+
+mod business_metadata_file {
+    // #[reactive(business_metadata)]
+    // pub struct BusinessMetadata {
+    //     pub worker_count: u32,
+    // }
+    pub struct BusinessMetadata {
+        pub worker_count: u32,
+    }
+
+    pub mod business_metadata {
+        use super::*;
+        pub(super) struct ReactiveData {
+            scope: rsconnect::Scope,
+            signal_worker_count: rsconnect::Signal<u32>,
+        }
+        impl ReactiveData {
+            pub(super) fn new(init: BusinessMetadata) -> Self {
+                let (signal_worker_count, scope) =
+                    rsconnect::scope_with(move || rsconnect::signal(init.worker_count));
+                Self {
+                    scope,
+                    signal_worker_count,
+                }
+            }
+            pub(super) fn get_worker_count(&self) -> rsconnect::SignalReadGuard<'_, u32> {
+                self.signal_worker_count.read()
+            }
+            pub(super) fn change_worker_count<F: Fn(&mut u32)>(&self, change: F) {
+                self.signal_worker_count.update(change)
+            }
+            pub(super) fn get_mut_worker_count(&self) -> rsconnect::ReactiveBorrowGuard<u32> {
+                rsconnect::ReactiveBorrowGuard::new(&self.signal_worker_count)
+            }
+        }
+        impl Drop for ReactiveData {
+            fn drop(&mut self) {
+                self.scope.dispose();
+            }
+        }
+        pub struct Reactive {
+            pub(super) inner: std::rc::Rc<ReactiveData>,
+        }
+
+        pub struct ReactiveWeak {
+            inner: std::rc::Weak<ReactiveData>,
+        }
+
+        impl Reactive {
+            pub fn downgrade(&self) -> ReactiveWeak {
+                ReactiveWeak {
+                    inner: std::rc::Rc::downgrade(&self.inner),
+                }
+            }
+        }
+
+        impl ReactiveWeak {
+            pub fn upgrade(&self) -> Option<Reactive> {
+                self.inner.upgrade().map(|inner| Reactive { inner })
+            }
+        }
+        impl Clone for Reactive {
+            fn clone(&self) -> Self {
+                Self {
+                    inner: std::rc::Rc::clone(&self.inner),
+                }
+            }
+        }
+        impl rsconnect::ReactiveSource for Reactive {
+            type Weak = ReactiveWeak;
+            fn downgrade(&self) -> Self::Weak {
+                Reactive::downgrade(self)
+            }
+            fn from_weak(weak: &Self::Weak) -> Option<Self> {
+                ReactiveWeak::upgrade(weak)
+            }
+        }
+        impl rsconnect::AsBorrow for Reactive {
+            type Borrow = ReactiveBorrow;
+            fn as_borrow(inner: rsconnect::Signal<Self>) -> Self::Borrow {
+                ReactiveBorrow { inner }
+            }
+        }
+        pub struct ReactiveBorrow {
+            inner: rsconnect::Signal<Reactive>,
+        }
+        impl rsconnect::ReactiveUnsafeInner<rsconnect::Signal<Reactive>> for ReactiveBorrow {
+            unsafe fn get_inner(&mut self) -> &mut rsconnect::Signal<Reactive> {
+                &mut self.inner
+            }
+        }
+    }
+
+    impl business_metadata::Reactive {
+        pub fn new(init: BusinessMetadata) -> Self {
+            Self {
+                inner: std::rc::Rc::new(business_metadata::ReactiveData::new(init)),
+            }
+        }
+        pub fn get_worker_count(&self) -> rsconnect::SignalReadGuard<'_, u32> {
+            self.inner.get_worker_count()
+        }
+        pub fn change_worker_count<F: Fn(&mut u32)>(&mut self, change: F) {
+            self.inner.change_worker_count(change)
+        }
+        #[allow(dead_code)]
+        pub fn get_mut_worker_count(&self) -> rsconnect::ReactiveBorrowGuard<u32> {
+            self.inner.get_mut_worker_count()
+        }
+    }
+
+    #[allow(dead_code)]
+    impl business_metadata::ReactiveBorrow {
+        pub fn change_worker_count<F: Fn(&mut u32)>(&mut self, change: F) {
+            rsconnect::change_reactive_inner_field!(self, change_worker_count, change);
         }
     }
 }
@@ -421,6 +583,7 @@ mod test {
     use super::BusinessData;
     use super::business_derived_file::*;
     use super::business_file::*;
+    use super::business_metadata_file::*;
 
     struct AddressData {
         unit: i32,
@@ -448,6 +611,7 @@ mod test {
                 unit: 100,
                 street: "main st",
             },
+            metadata: business_metadata::Reactive::new(BusinessMetadata { worker_count: 7 }),
         });
 
         assert_eq!(*b.get_profit_dollar(), 20.0);
@@ -496,6 +660,41 @@ mod test {
 
         // b (and its derived Struct) drop at the end of this scope; the
         // Drop impls dispose both scopes, so the graph returns to baseline.
+        drop(b);
+        assert_eq!(rsconnect::count(), baseline);
+    }
+
+    #[test]
+    fn manual_business_metadata_guard_works() {
+        let baseline = rsconnect::count();
+        let mut b = business::Reactive::new(Business {
+            item_cost_dollar: 10.0,
+            item_price_dollar: 20.0,
+            items_produced: 10,
+            items_sold: 6,
+            name: "Squid Games".to_string(),
+            data: AddressData {
+                unit: 100,
+                street: "main st",
+            },
+            metadata: business_metadata::Reactive::new(BusinessMetadata { worker_count: 7 }),
+        });
+
+        assert_eq!(*b.get_metadata().get_worker_count(), 7);
+
+        b.get_mut_metadata()
+            .into_borrow()
+            .change_worker_count(|val| *val = 42);
+
+        assert_eq!(*b.get_metadata().get_worker_count(), 42);
+
+        assert_eq!(*b.get_profit_dollar(), 20.0);
+
+        b.change_metadata(|metadata| {
+            metadata.change_worker_count(|val| *val = 99);
+        });
+        assert_eq!(*b.get_metadata().get_worker_count(), 99);
+
         drop(b);
         assert_eq!(rsconnect::count(), baseline);
     }

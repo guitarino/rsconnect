@@ -1,4 +1,3 @@
-use rsconnect::run_action;
 use rsconnect_macros::{reactive, reactive_derived};
 
 #[reactive(business, business_derived)]
@@ -46,7 +45,7 @@ trait BusinessDerived {
 
 #[test]
 fn nested_business_works() {
-    let mut b = business::Reactive::new(Business {
+    let b = business::Reactive::new(Business {
         sales: business_sales::Reactive::new(BusinessSales {
             item_price_dollar: 20.0,
             items_sold: 6,
@@ -64,51 +63,46 @@ fn nested_business_works() {
     assert_eq!(*b.get_production().get_items_produced(), 10);
     assert_eq!(*b.get_tax(), 6.0);
 
-    run_action(|| {
-        b.change_sales(|business_sales| {
-            business_sales.change_item_price_dollar(|val| *val = 30.0);
-        });
-    });
+    // Nested changes go through the borrow guard: no write borrow is held
+    // on the outer field signal, the nested change notifies through its own
+    // signal, so no batching is needed.
+    b.get_mut_sales()
+        .into_borrow()
+        .change_item_price_dollar(|val| *val = 30.0);
 
     assert_eq!(*b.get_production().get_total_cost_dollar(), 100.0);
     assert_eq!(*b.get_sales().get_total_revenue_dollar(), 180.0);
     assert_eq!(*b.get_profit_dollar(), 80.0);
     assert_eq!(*b.get_tax(), 24.0);
 
-    run_action(|| {
-        b.change_production(|business_production| {
-            business_production.change_item_cost_dollar(|val| *val = 15.0);
-        });
-    });
+    b.get_mut_production()
+        .into_borrow()
+        .change_item_cost_dollar(|val| *val = 15.0);
 
     assert_eq!(*b.get_sales().get_total_revenue_dollar(), 180.0);
     assert_eq!(*b.get_production().get_total_cost_dollar(), 150.0);
     assert_eq!(*b.get_profit_dollar(), 30.0);
     assert_eq!(*b.get_tax(), 9.0);
 
-    let mut b = Box::new(b);
+    let b = Box::new(b);
 
     assert_eq!(*b.get_profit_dollar(), 30.0);
     assert_eq!(*b.get_production().get_total_cost_dollar(), 150.0);
     assert_eq!(*b.get_sales().get_total_revenue_dollar(), 180.0);
     assert_eq!(*b.get_tax(), 9.0);
 
-    run_action(|| {
-        b.change_sales(|business_sales| {
-            business_sales.change_items_sold(|val| *val = 7);
-        });
-    });
+    b.get_mut_sales()
+        .into_borrow()
+        .change_items_sold(|val| *val = 7);
 
     assert_eq!(*b.get_production().get_total_cost_dollar(), 150.0);
     assert_eq!(*b.get_sales().get_total_revenue_dollar(), 210.0);
     assert_eq!(*b.get_profit_dollar(), 60.0);
     assert_eq!(*b.get_tax(), 18.0);
 
-    run_action(|| {
-        b.change_production(|business_production| {
-            business_production.change_items_produced(|val| *val = 11);
-        });
-    });
+    b.get_mut_production()
+        .into_borrow()
+        .change_items_produced(|val| *val = 11);
 
     assert_eq!(*b.get_sales().get_total_revenue_dollar(), 210.0);
     assert_eq!(*b.get_production().get_total_cost_dollar(), 165.0);

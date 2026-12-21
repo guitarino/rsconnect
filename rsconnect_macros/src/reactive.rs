@@ -16,8 +16,11 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
     let mut init_signal_values: Vec<TokenStream> = vec![];
     let mut reactive_data_get_methods: Vec<ImplItemFn> = vec![];
     let mut reactive_data_change_methods: Vec<ImplItemFn> = vec![];
+    let mut reactive_data_get_mut_methods: Vec<ImplItemFn> = vec![];
     let mut wrapper_get_methods: Vec<ImplItemFn> = vec![];
     let mut wrapper_change_methods: Vec<ImplItemFn> = vec![];
+    let mut wrapper_get_mut_methods: Vec<ImplItemFn> = vec![];
+    let mut reactive_borrow_change_methods: Vec<ImplItemFn> = vec![];
 
     for field in &item_struct.fields {
         let struct_ident = field
@@ -26,6 +29,7 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
             .ok_or_else(|| Error::new(item_struct.span(), "Struct fields must have names"))?;
         let signal_ident = format_ident!("signal_{}", struct_ident);
         let get_method_ident = format_ident!("get_{}", struct_ident);
+        let get_mut_method_ident = format_ident!("get_mut_{}", struct_ident);
         let change_method_ident = format_ident!("change_{}", struct_ident);
         let ty = &field.ty;
         let field_visibility = &field.vis;
@@ -47,6 +51,11 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
                 self.#signal_ident.update(change)
             }
         });
+        reactive_data_get_mut_methods.push(parse_quote! {
+            pub(super) fn #get_mut_method_ident(&self) -> rsconnect::ReactiveBorrowGuard<#ty> {
+                rsconnect::ReactiveBorrowGuard::new(&self.#signal_ident)
+            }
+        });
         wrapper_get_methods.push(parse_quote! {
             #field_visibility fn #get_method_ident(&self) -> rsconnect::SignalReadGuard<'_, #ty> {
                 self.inner.#get_method_ident()
@@ -55,6 +64,17 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
         wrapper_change_methods.push(parse_quote! {
             #field_visibility fn #change_method_ident<F: Fn(&mut #ty) -> ()>(&mut self, change: F) {
                 self.inner.#change_method_ident(change)
+            }
+        });
+        wrapper_get_mut_methods.push(parse_quote! {
+            #[allow(dead_code)]
+            #field_visibility fn #get_mut_method_ident(&self) -> rsconnect::ReactiveBorrowGuard<#ty> {
+                self.inner.#get_mut_method_ident()
+            }
+        });
+        reactive_borrow_change_methods.push(parse_quote! {
+            #field_visibility fn #change_method_ident<F: Fn(&mut #ty) -> ()>(&mut self, change: F) {
+                rsconnect::change_reactive_inner_field!(self, #change_method_ident, change);
             }
         });
     }
@@ -122,6 +142,7 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
                 }
                 #(#reactive_data_get_methods)*
                 #(#reactive_data_change_methods)*
+                #(#reactive_data_get_mut_methods)*
             }
             impl #struct_generics Drop for ReactiveData #passed_generics #where_clause {
                 fn drop(&mut self) {
@@ -163,6 +184,20 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
                     ReactiveWeak::upgrade(weak)
                 }
             }
+            impl #struct_generics rsconnect::AsBorrow for Reactive #passed_generics #where_clause {
+                type Borrow = ReactiveBorrow #passed_generics;
+                fn as_borrow(inner: rsconnect::Signal<Self>) -> Self::Borrow {
+                    ReactiveBorrow { inner }
+                }
+            }
+            pub struct ReactiveBorrow #struct_generics #where_clause {
+                inner: rsconnect::Signal<Reactive #passed_generics>,
+            }
+            impl #struct_generics rsconnect::ReactiveUnsafeInner<rsconnect::Signal<Reactive #passed_generics>> for ReactiveBorrow #passed_generics #where_clause {
+                unsafe fn get_inner(&mut self) -> &mut rsconnect::Signal<Reactive #passed_generics> {
+                    &mut self.inner
+                }
+            }
         }
         impl #struct_generics #module_name::Reactive #passed_generics #where_clause {
             pub fn new(init: #struct_name #passed_generics) -> Self {
@@ -174,7 +209,12 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
             }
             #(#wrapper_get_methods)*
             #(#wrapper_change_methods)*
+            #(#wrapper_get_mut_methods)*
             #(#accessors)*
+        }
+        #[allow(dead_code)]
+        impl #struct_generics #module_name::ReactiveBorrow #passed_generics #where_clause {
+            #(#reactive_borrow_change_methods)*
         }
     })
 }
@@ -293,6 +333,24 @@ mod reactive_macro_tests {
                     pub(super) fn change_data<F: Fn(&mut Data) -> ()>(&self, change: F) {
                         self.signal_data.update(change)
                     }
+                    pub(super) fn get_mut_item_price_dollar(&self) -> rsconnect::ReactiveBorrowGuard<f32> {
+                        rsconnect::ReactiveBorrowGuard::new(&self.signal_item_price_dollar)
+                    }
+                    pub(super) fn get_mut_items_sold(&self) -> rsconnect::ReactiveBorrowGuard<u32> {
+                        rsconnect::ReactiveBorrowGuard::new(&self.signal_items_sold)
+                    }
+                    pub(super) fn get_mut_item_cost_dollar(&self) -> rsconnect::ReactiveBorrowGuard<f32> {
+                        rsconnect::ReactiveBorrowGuard::new(&self.signal_item_cost_dollar)
+                    }
+                    pub(super) fn get_mut_items_produced(&self) -> rsconnect::ReactiveBorrowGuard<u32> {
+                        rsconnect::ReactiveBorrowGuard::new(&self.signal_items_produced)
+                    }
+                    pub(super) fn get_mut_name(&self) -> rsconnect::ReactiveBorrowGuard<Name> {
+                        rsconnect::ReactiveBorrowGuard::new(&self.signal_name)
+                    }
+                    pub(super) fn get_mut_data(&self) -> rsconnect::ReactiveBorrowGuard<Data> {
+                        rsconnect::ReactiveBorrowGuard::new(&self.signal_data)
+                    }
                 }
                 impl<Name: AsRef<str> + 'static, Data: BusinessData> Drop for ReactiveData<Name, Data> {
                     fn drop(&mut self) {
@@ -331,6 +389,20 @@ mod reactive_macro_tests {
                     }
                     fn from_weak(weak: &Self::Weak) -> Option<Self> {
                         ReactiveWeak::upgrade(weak)
+                    }
+                }
+                impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::AsBorrow for Reactive<Name, Data> {
+                    type Borrow = ReactiveBorrow<Name, Data>;
+                    fn as_borrow(inner: rsconnect::Signal<Self>) -> Self::Borrow {
+                        ReactiveBorrow { inner }
+                    }
+                }
+                pub struct ReactiveBorrow<Name: AsRef<str> + 'static, Data: BusinessData> {
+                    inner: rsconnect::Signal<Reactive<Name, Data>>,
+                }
+                impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::ReactiveUnsafeInner<rsconnect::Signal<Reactive<Name, Data>>> for ReactiveBorrow<Name, Data> {
+                    unsafe fn get_inner(&mut self) -> &mut rsconnect::Signal<Reactive<Name, Data>> {
+                        &mut self.inner
                     }
                 }
             }
@@ -383,11 +455,56 @@ mod reactive_macro_tests {
                 pub fn change_data<F: Fn(&mut Data) -> ()>(&mut self, change: F) {
                     self.inner.change_data(change)
                 }
+                #[allow(dead_code)]
+                pub fn get_mut_item_price_dollar(&self) -> rsconnect::ReactiveBorrowGuard<f32> {
+                    self.inner.get_mut_item_price_dollar()
+                }
+                #[allow(dead_code)]
+                pub fn get_mut_items_sold(&self) -> rsconnect::ReactiveBorrowGuard<u32> {
+                    self.inner.get_mut_items_sold()
+                }
+                #[allow(dead_code)]
+                pub fn get_mut_item_cost_dollar(&self) -> rsconnect::ReactiveBorrowGuard<f32> {
+                    self.inner.get_mut_item_cost_dollar()
+                }
+                #[allow(dead_code)]
+                pub fn get_mut_items_produced(&self) -> rsconnect::ReactiveBorrowGuard<u32> {
+                    self.inner.get_mut_items_produced()
+                }
+                #[allow(dead_code)]
+                pub fn get_mut_name(&self) -> rsconnect::ReactiveBorrowGuard<Name> {
+                    self.inner.get_mut_name()
+                }
+                #[allow(dead_code)]
+                pub fn get_mut_data(&self) -> rsconnect::ReactiveBorrowGuard<Data> {
+                    self.inner.get_mut_data()
+                }
                 pub fn derived_business_derived(&self) -> &business_derived::Struct<Data::Address> {
                     self.inner
                         .derived_business_derived
                         .get()
                         .expect("derived memos initialized in Reactive::new")
+                }
+            }
+            #[allow(dead_code)]
+            impl<Name: AsRef<str> + 'static, Data: BusinessData> business::ReactiveBorrow<Name, Data> {
+                pub fn change_item_price_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) {
+                    rsconnect::change_reactive_inner_field!(self, change_item_price_dollar, change);
+                }
+                pub fn change_items_sold<F: Fn(&mut u32) -> ()>(&mut self, change: F) {
+                    rsconnect::change_reactive_inner_field!(self, change_items_sold, change);
+                }
+                pub fn change_item_cost_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) {
+                    rsconnect::change_reactive_inner_field!(self, change_item_cost_dollar, change);
+                }
+                pub fn change_items_produced<F: Fn(&mut u32) -> ()>(&mut self, change: F) {
+                    rsconnect::change_reactive_inner_field!(self, change_items_produced, change);
+                }
+                pub fn change_name<F: Fn(&mut Name) -> ()>(&mut self, change: F) {
+                    rsconnect::change_reactive_inner_field!(self, change_name, change);
+                }
+                pub fn change_data<F: Fn(&mut Data) -> ()>(&mut self, change: F) {
+                    rsconnect::change_reactive_inner_field!(self, change_data, change);
                 }
             }
         }

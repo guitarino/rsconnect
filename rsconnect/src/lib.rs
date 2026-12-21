@@ -60,6 +60,7 @@ mod context;
 mod dispose;
 mod effect;
 mod future;
+mod reactive_borrow;
 mod reactive_source;
 mod readable;
 mod scope;
@@ -75,10 +76,11 @@ pub use effect::{
     on_cleanup, run_action, start_batch, trigger, untrack,
 };
 pub use future::{Resource, ScopedFuture, ScopedTask, resource, scoped_future};
+pub use reactive_borrow::{AsBorrow, ReactiveBorrowGuard, ReactiveUnsafeInner};
 pub use reactive_source::ReactiveSource;
 pub use readable::Readable;
 pub use scope::{Scope, cleanup, current_scope, root_scope, scope, scope_with, scoped};
-pub use signal::{Signal, SignalReadGuard, SignalWriteGuard, signal};
+pub use signal::{Signal, SignalReadGuard, SignalUnsafeWriteGuard, SignalWriteGuard, signal};
 pub use types::{LinkKey, Location, NodeKey};
 
 #[cfg(test)]
@@ -239,6 +241,24 @@ mod tests {
         let flag = signal(true);
         flag.toggle();
         assert!(!flag.get());
+    }
+
+    #[test]
+    fn unsafe_write_guard_mutates_silently() {
+        let s = signal(1);
+        {
+            // SAFETY: single-threaded test; the node stays alive and nothing
+            // else touches `s` while the guard lives.
+            let mut guard = unsafe { s.get_mut_unchecked() };
+            *guard += 41;
+            assert_eq!(*guard, 42);
+        }
+        // The in-place write is visible to later reads...
+        assert_eq!(s.get(), 42);
+        // ...and no borrow bookkeeping was left behind: checked writes still
+        // work afterwards.
+        s.set(7);
+        assert_eq!(s.get(), 7);
     }
 
     #[test]

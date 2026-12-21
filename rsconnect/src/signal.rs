@@ -162,6 +162,28 @@ impl<T: 'static> Signal<T> {
     pub fn update(&self, f: impl FnOnce(&mut T)) {
         self.inner.update(f);
     }
+
+    /// Borrow the value mutably **without** any borrow bookkeeping, as a
+    /// [`SignalUnsafeWriteGuard`]: the convenience getter over
+    /// [`SignalUnsafeWriteGuard::new`], which holds the pointer-grabbing
+    /// mechanism and the full safety contract.
+    ///
+    /// Writes through the returned guard do not notify dependents (like
+    /// [`Signal::set_silent`]).
+    ///
+    /// # Safety
+    ///
+    /// Same obligations as [`SignalUnsafeWriteGuard::new`]: the signal's
+    /// node must not be disposed, and the value must not be touched through
+    /// any other means while the guard lives. Violating either is undefined
+    /// behavior. The macro-generated reactive objects use this through
+    /// `crate::change_reactive_inner_field!`, the only sanctioned access
+    /// path; see [`ReactiveBorrowGuard`](crate::ReactiveBorrowGuard).
+    pub unsafe fn get_mut_unchecked(&self) -> SignalUnsafeWriteGuard<'_, T> {
+        // SAFETY: forwarded to the caller of `get_mut_unchecked`, which
+        // upholds the same contract (see `SignalUnsafeWriteGuard::new`).
+        unsafe { SignalUnsafeWriteGuard::new(self) }
+    }
 }
 
 impl Signal<bool> {
@@ -172,6 +194,80 @@ impl Signal<bool> {
         self.inner.toggle();
     }
 }
+
+/// Exclusive borrow of a signal's value with **no** borrow bookkeeping:
+/// unlike [`SignalWriteGuard`], it registers no write borrow and does not
+/// notify subscribers when it drops. Writes through it are silent, like
+/// [`Signal::set_silent`]; dependents only observe the new value on later
+/// reads.
+///
+/// Created through [`SignalUnsafeWriteGuard::new`], which is `unsafe` because
+/// the guard aliases the value outside samara's borrow discipline.
+///
+/// Wraps the value storage behind [`samara_signals::Signal`] without
+/// samara's guard machinery (samara exposes no unchecked accessor).
+pub struct SignalUnsafeWriteGuard<'a, T> {
+    ptr: *mut T,
+    _marker: PhantomData<&'a mut T>,
+}
+
+impl<T: 'static> SignalUnsafeWriteGuard<'_, T> {
+    /// Borrow the signal's value mutably **without** any borrow
+    /// bookkeeping.
+    ///
+    /// samara exposes no unchecked mutable accessor (every public path
+    /// registers a borrow that is held until its guard drops), so this grabs
+    /// a raw pointer to the value through [`Signal::with_untracked`] — whose
+    /// read pin is released when the call returns — and the guard derefs
+    /// through it. Arena slots live in boxed, append-only chunks, so the
+    /// pointer stays valid until the node is disposed.
+    ///
+    /// Writes through the guard do not notify dependents (like
+    /// [`Signal::set_silent`]).
+    ///
+    /// # Safety
+    ///
+    /// The caller must uphold the guard's aliasing contract for as long as
+    /// the guard lives:
+    ///
+    /// - the signal's node must not be disposed (owning scope alive);
+    /// - the value must not be touched through any other means: no
+    ///   `read`/`peek`/`write`/`with`/`update`/`set` on this signal, and no
+    ///   other unchecked guard over it.
+    ///
+    /// Violating either is undefined behavior. The macro-generated reactive
+    /// objects use this through `crate::change_reactive_inner_field!`, the
+    /// only sanctioned access path; see [`ReactiveBorrowGuard`](crate::ReactiveBorrowGuard).
+    pub unsafe fn new(signal: &Signal<T>) -> Self {
+        // The closure's `&T` is pinned only for the call; casting to a raw
+        // pointer escapes it, which is exactly what the safety contract
+        // above puts on the caller.
+        let ptr = signal.with_untracked(|value| value as *const T as *mut T);
+        Self {
+            ptr,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<T> Deref for SignalUnsafeWriteGuard<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        unsafe { &*self.ptr }
+    }
+}
+
+impl<T> DerefMut for SignalUnsafeWriteGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        unsafe { &mut *self.ptr }
+    }
+}
+
+// No `Drop`: there is no borrow to release and no notification to send.
+// The pointer is only valid under the safety contract of
+// `SignalUnsafeWriteGuard::new`; the arena slot it points into is stable
+// (boxed, append-only chunks) until the node is disposed.
 
 impl AddAssign<i32> for Signal<i32> {
     fn add_assign(&mut self, rhs: i32) {
