@@ -301,7 +301,14 @@ run_action(|| {
 // LOGS: profit 80
 ```
 
-A derived value can read across the boundary: `profit_dollar` calls getters on both children. Wrap nested changes in `run_action` so the whole mutation batches into one propagation pass. Dropping the outer object disposes the nested graph with it, because each object owns its scope and the scopes fall together.
+A derived value can read across the boundary: `profit_dollar` calls getters on both children. The example above changes the nested field through a closure inside `run_action`, batching the whole mutation into one propagation pass. You can also reach the nested field directly, without batching: `get_mut_<field>` returns a `ReactiveBorrowGuard`, and `into_borrow` turns it into the nested object's borrow type, whose change methods mutate its own fields and notify dependents right away.
+
+```rust
+business.get_mut_sales().into_borrow().change_item_price_dollar(|price| *price = 30.0);
+// LOGS: profit 80
+```
+
+Dropping the outer object disposes the nested graph with it, because each object owns its scope and the scopes fall together.
 
 Generic structs and traits are supported through annotations on the attributes; the integration tests in this repository show those forms end to end.
 
@@ -504,7 +511,7 @@ assert_eq!(user.value.get(), Some("user2".to_string()));
 
 If your application uses one runtime, wrap `resource` once in a small helper so callers don't pass the spawner repeatedly. Both `value` and `loading` are ordinary signals, so effects and derived values can read them.
 
-For async work outside resources, `scoped_future(future)` wraps a future so it belongs to the current scope: it keeps the scope bound across `.await` points (`use_context`, `on_cleanup`, and newly created reactive values stay with it) and cancels — resolving to `None` — when the scope is disposed or an enclosing effect re-runs. Pass it to any single-threaded executor.
+For async work outside resources, `scoped_future(future)` wraps a future so it belongs to the current scope: it keeps the scope bound across `.await` points (`use_context`, `on_cleanup`, and newly created reactive values stay with it) and cancels (resolving to `None`) when the scope is disposed or an enclosing effect re-runs. Pass it to any single-threaded executor.
 
 ### Threads
 
@@ -532,6 +539,7 @@ What the macro generates for a struct `Foo`:
 - `mod module_name` holding `Reactive`, `ReactiveWeak`, and a private `ReactiveData` that owns one signal per field plus the object's scope.
 - `Reactive::new(init: Foo) -> Reactive`, which constructs the object and its wired derived structs.
 - `get_<field>(&self) -> SignalReadGuard<'_, T>` and `change_<field>(&mut self, |&mut T|)` for every field. Accessor visibility follows the field's visibility.
+- `get_mut_<field>(&self) -> ReactiveBorrowGuard<T>` for every field. On a nested reactive field, `into_borrow` yields the nested object's borrow type, whose change methods mutate its own fields directly (see Composing reactive structs).
 - `Clone` (just a reference count increment over shared state), `downgrade`/`upgrade` for weak handles, and an implementation of `ReactiveSource`.
 - A `Drop` implementation that disposes the object's scope, removing its nodes from the graph.
 

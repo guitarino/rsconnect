@@ -4,7 +4,7 @@
 //! nested object keeps its own signals, memos and scope. Changing the
 //! nested object's fields through the ordinary `change_<field>` path of the
 //! outer struct would run the change inside the outer field signal's
-//! `update`, holding its write borrow while the nested writes notify —
+//! `update`, holding its write borrow while the nested writes notify:
 //! dependents that read the outer signal mid-write then panic unless the
 //! whole mutation is batched.
 //!
@@ -14,10 +14,13 @@
 //! borrow type (its `AsBorrow::Borrow`), on which the only available
 //! operations are the change methods for the nested object's *own* fields.
 //! Those methods reach the nested object through
-//! [`Signal::get_mut_unchecked`](crate::Signal::get_mut_unchecked) — an
-//! explicitly unsafe borrow that registers no borrow bookkeeping — and the
-//! [`change_reactive_inner_field!`] macro is the only sanctioned way to use
-//! it; the `rsconnect_macros` reactive attribute emits it internally.
+//! [`Signal::get_mut_unchecked`](crate::Signal::get_mut_unchecked), an
+//! explicitly unsafe mutable borrow that registers no `WRITING` borrow (so it
+//! triggers neither samara's write-conflict panic nor a dependent notification)
+//! but does pin a shared read borrow that keeps the value slot alive across a
+//! concurrent disposal, and the [`change_reactive_inner_field!`] macro is the only
+//! sanctioned way to use it; the `rsconnect_macros` reactive attribute emits it
+//! internally.
 //!
 //! Because `Signal` is a `Copy` handle into samara's storage, the borrow
 //! types hold the handle by value: unlike guard APIs over owned storage,

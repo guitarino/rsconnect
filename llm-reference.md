@@ -59,7 +59,7 @@ drop(b); // disposes the object's scope; graph returns to baseline
 - Argument: module ident, then zero or more derived module paths (comma-separated, no trailing comma). Path forms: `path`, `path -> <Generics>`.
 - Generates, next to the struct:
   - `mod module_name` with private `ReactiveData` (one `rsconnect::Signal<T>` per field + owned `rsconnect::Scope`; `Drop` disposes it), public `Reactive` (holds `Rc<ReactiveData>`; `Clone` is a reference-count increment only, `downgrade() -> ReactiveWeak`, `Drop`-safe moves, `Box`-stable) and `ReactiveWeak` (`upgrade() -> Option<Reactive>`). Implements `rsconnect::ReactiveSource`.
-  - On `Reactive`: `new(init: YourStruct) -> Self`; per field `get_<field>(&self) -> SignalReadGuard<'_, T>` and `change_<field>(&mut self, F: Fn(&mut T))`; per wired derived path `derived_<last_segment>(&self) -> &path::Struct<...>`; construction wires derived structs after the reactive object.
+  - On `Reactive`: `new(init: YourStruct) -> Self`; per field `get_<field>(&self) -> SignalReadGuard<'_, T>`, `change_<field>(&mut self, F: Fn(&mut T))`, and `get_mut_<field>(&self) -> ReactiveBorrowGuard<T>` (`.into_borrow()` gives the nested object's borrow type for direct nested-field mutation when the field is itself a reactive struct); per wired derived path `derived_<last_segment>(&self) -> &path::Struct<...>`; construction wires derived structs after the reactive object.
 - Accessor visibility equals field visibility: make fields `pub` for cross-module access.
 - Struct generics are carried through everything generated.
 - Field types need `'static`; `change_*` mutates in place via `&mut T`, so no `Clone` needed.
@@ -79,6 +79,7 @@ drop(b); // disposes the object's scope; graph returns to baseline
 | You write | Generated |
 |---|---|
 | struct field `foo` | `get_foo() -> SignalReadGuard<'_, T>`, `change_foo(\|&mut T\|)` |
+| struct field `foo` (nested reactive) | `get_mut_foo() -> ReactiveBorrowGuard<T>`; `.into_borrow()` gives the nested object's borrow type with its change methods |
 | trait method `foo` | `get_foo() -> ComputedRef<'_, R>` (memo) |
 | `#[reactive(m, d)]` | module `m::Reactive`, accessor `derived_d()` |
 | `#[reactive_derived(d, r)]` | module `d::Struct`, trait getters on `r::Reactive` |
@@ -89,7 +90,7 @@ Deref guards to read values: `*x.get_foo()` yields the value itself; method call
 
 Signals: `signal(initial: T) -> Signal<T>` (Copy handle). Methods: `get() -> T` (tracked, clones, needs `T: Clone + 'static`), `read()`/`peek()` -> `SignalReadGuard` (tracked borrow / borrow-check without tracking; deref to `T`), `get_untracked() -> T`, `set(T)`, `set_silent(T)` (no notification; dependents stay stale), `update(|&mut T|)` (in-place + notify), `with(|&T| -> O) -> O` (callback borrow, tracked, no clone), `with_untracked(|&T| -> O) -> O` (callback borrow, untracked, no clone), `write() -> SignalWriteGuard` (notify on drop), `toggle()` (bool), `track()`, `exists()`, `key() -> NodeKey`, `created_at() -> Location`. Temporary guards release at statement end; a guard bound to a local holds the borrow until scope end and blocks writes meanwhile (panics).
 
-Derived: `memo(getter: Fn() -> T) -> Computed<T>` (needs `T: PartialEq`; lazy; propagates only when result changes) and `computed(getter: Fn(Option<T>) -> T)` (gets previous value; no equality check). `Computed<T>` (Copy): `read()`/`peek() -> ComputedRef<'_, T>` (tracked/untracked borrow view; nameable, no heap allocation, derefs to `T`; while a guard is held the computed cannot recompute — drop it before changing a dependency), `get() -> T` (tracked, clones), `get_untracked() -> T`, `with(|&T| -> O)`/`with_untracked(|&T| -> O)` (callback borrows), `track()`, `exists()`, `key()`, `created_at()`. Tracking is dynamic per evaluation: branches stop depending on values they no longer read. `Readable` trait (implemented by `Signal` and `Computed`): `get`/`get_untracked`/`track`/`with`/`with_untracked` over `impl Readable<Value = T>` when a function accepts either kind of source.
+Derived: `memo(getter: Fn() -> T) -> Computed<T>` (needs `T: PartialEq`; lazy; propagates only when result changes) and `computed(getter: Fn(Option<T>) -> T)` (gets previous value; no equality check). `Computed<T>` (Copy): `read()`/`peek() -> ComputedRef<'_, T>` (tracked/untracked borrow view; nameable, no heap allocation, derefs to `T`; while a guard is held the computed cannot recompute; drop it before changing a dependency), `get() -> T` (tracked, clones), `get_untracked() -> T`, `with(|&T| -> O)`/`with_untracked(|&T| -> O)` (callback borrows), `track()`, `exists()`, `key()`, `created_at()`. Tracking is dynamic per evaluation: branches stop depending on values they no longer read. `Readable` trait (implemented by `Signal` and `Computed`): `get`/`get_untracked`/`track`/`with`/`with_untracked` over `impl Readable<Value = T>` when a function accepts either kind of source.
 
 Effects: `effect(F: FnMut() + 'static) -> Effect` (runs immediately, tracks reads, re-runs on change; Copy; `dispose()`, `key()`). Effects own what they create: nested effects are disposed after each run and rebuilt on the next. `effect_recursive` cascades to fixpoint when the body writes signals it depends on. `Effect::enter_context()` for manual tracking contexts.
 
@@ -109,7 +110,7 @@ Introspection: `count() -> (usize, usize)` ((nodes, links); assert baseline afte
 
 1. Read with `*x.get_foo()` (deref the guard); `change_foo` needs `&mut` on the reactive handle.
 2. Clone the reactive struct inside the effect's setup block (`effect({ let x = x.clone(); move || ... })`); the effect keeps the object alive by design.
-3. Wrap multi-write and nested-reactive mutations in `run_action`; unbatched nested writes panic on mid-write reads.
+3. Nested-reactive mutation has two forms: the `change_<field>` closure must be wrapped in `run_action` (unbatched nested writes panic on mid-write reads), while `get_mut_<field>().into_borrow().change_...()` notifies directly with no batching. Multi-write batches go in `run_action` too.
 4. Dropping the last `Reactive` reference disposes its scope and nested graph; `rsconnect::count()` verifies return to baseline.
 5. `memo` propagates only on actual change (`PartialEq`); `computed` always propagates and receives the previous value.
 6. `set_silent` overwrites without notifying: dependents keep stale values until something else invalidates them.
