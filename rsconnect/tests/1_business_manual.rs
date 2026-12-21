@@ -220,29 +220,36 @@ mod business_file {
         {
             self.inner.get_metadata()
         }
-        pub fn change_item_price_dollar<F: Fn(&mut f32)>(&mut self, change: F) {
-            self.inner.change_item_price_dollar(change)
+        pub fn change_item_price_dollar<F: Fn(&mut f32)>(&mut self, change: F) -> &mut Self {
+            self.inner.change_item_price_dollar(change);
+            self
         }
-        pub fn change_items_sold<F: Fn(&mut u32)>(&mut self, change: F) {
-            self.inner.change_items_sold(change)
+        pub fn change_items_sold<F: Fn(&mut u32)>(&mut self, change: F) -> &mut Self {
+            self.inner.change_items_sold(change);
+            self
         }
-        pub fn change_item_cost_dollar<F: Fn(&mut f32)>(&mut self, change: F) {
-            self.inner.change_item_cost_dollar(change)
+        pub fn change_item_cost_dollar<F: Fn(&mut f32)>(&mut self, change: F) -> &mut Self {
+            self.inner.change_item_cost_dollar(change);
+            self
         }
-        pub fn change_items_produced<F: Fn(&mut u32)>(&mut self, change: F) {
-            self.inner.change_items_produced(change)
+        pub fn change_items_produced<F: Fn(&mut u32)>(&mut self, change: F) -> &mut Self {
+            self.inner.change_items_produced(change);
+            self
         }
-        pub fn change_name<F: Fn(&mut Name)>(&mut self, change: F) {
-            self.inner.change_name(change)
+        pub fn change_name<F: Fn(&mut Name)>(&mut self, change: F) -> &mut Self {
+            self.inner.change_name(change);
+            self
         }
-        pub fn change_data<F: Fn(&mut Data)>(&mut self, change: F) {
-            self.inner.change_data(change)
+        pub fn change_data<F: Fn(&mut Data)>(&mut self, change: F) -> &mut Self {
+            self.inner.change_data(change);
+            self
         }
         pub fn change_metadata<F: Fn(&mut business_metadata_file::business_metadata::Reactive)>(
             &mut self,
             change: F,
-        ) {
-            self.inner.change_metadata(change)
+        ) -> &mut Self {
+            self.inner.change_metadata(change);
+            self
         }
         pub fn get_mut_metadata(
             &self,
@@ -362,8 +369,9 @@ mod business_metadata_file {
         pub fn get_worker_count(&self) -> rsconnect::SignalReadGuard<'_, u32> {
             self.inner.get_worker_count()
         }
-        pub fn change_worker_count<F: Fn(&mut u32)>(&mut self, change: F) {
-            self.inner.change_worker_count(change)
+        pub fn change_worker_count<F: Fn(&mut u32)>(&mut self, change: F) -> &mut Self {
+            self.inner.change_worker_count(change);
+            self
         }
         #[allow(dead_code)]
         pub fn get_mut_worker_count(&self) -> rsconnect::ReactiveBorrowGuard<u32> {
@@ -373,8 +381,9 @@ mod business_metadata_file {
 
     #[allow(dead_code)]
     impl business_metadata::ReactiveBorrow {
-        pub fn change_worker_count<F: Fn(&mut u32)>(&mut self, change: F) {
+        pub fn change_worker_count<F: Fn(&mut u32)>(&mut self, change: F) -> &mut Self {
             rsconnect::change_reactive_inner_field!(self, change_worker_count, change);
+            self
         }
     }
 }

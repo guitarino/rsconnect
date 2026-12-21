@@ -75,6 +75,34 @@ fn nested_change_notifies_and_memo_recomputes() {
     assert_eq!(*b.get_doubled_price(), 60.0); // memo recomputed: 2 * 30
 }
 
+/// Chaining: each borrow change method returns `&mut Self`, so two different
+/// nested fields mutate in a single expression.
+#[test]
+fn nested_mutations_chain() {
+    let b = make_business();
+    b.get_mut_sales()
+        .into_borrow()
+        .change_item_price_dollar(|v| *v = 30.0)
+        .change_items_sold(|v| *v = 7);
+
+    assert_eq!(*b.get_sales().get_item_price_dollar(), 30.0);
+    assert_eq!(*b.get_sales().get_items_sold(), 7);
+}
+
+/// Regular change methods chain too: each wrapper returns `&mut Self`.
+#[test]
+fn regular_change_methods_chain() {
+    let mut s = business_sales::Reactive::new(BusinessSales {
+        item_price_dollar: 20.0,
+        items_sold: 6,
+    });
+    s.change_item_price_dollar(|v| *v = 30.0)
+        .change_items_sold(|v| *v = 7);
+
+    assert_eq!(*s.get_item_price_dollar(), 30.0);
+    assert_eq!(*s.get_items_sold(), 7);
+}
+
 /// A held borrow is not tied to the original object's identity: replacing the
 /// field silently retargets the (stale) borrow to the replacement.
 #[test]

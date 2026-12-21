@@ -62,8 +62,9 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
             }
         });
         wrapper_change_methods.push(parse_quote! {
-            #field_visibility fn #change_method_ident<F: Fn(&mut #ty) -> ()>(&mut self, change: F) {
-                self.inner.#change_method_ident(change)
+            #field_visibility fn #change_method_ident<F: Fn(&mut #ty) -> ()>(&mut self, change: F) -> &mut Self {
+                self.inner.#change_method_ident(change);
+                self
             }
         });
         wrapper_get_mut_methods.push(parse_quote! {
@@ -73,8 +74,9 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
             }
         });
         reactive_borrow_change_methods.push(parse_quote! {
-            #field_visibility fn #change_method_ident<F: Fn(&mut #ty) -> ()>(&mut self, change: F) {
+            #field_visibility fn #change_method_ident<F: Fn(&mut #ty) -> ()>(&mut self, change: F) -> &mut Self {
                 rsconnect::change_reactive_inner_field!(self, #change_method_ident, change);
+                self
             }
         });
     }
@@ -437,23 +439,29 @@ mod reactive_macro_tests {
                 pub fn get_data(&self) -> rsconnect::SignalReadGuard<'_, Data> {
                     self.inner.get_data()
                 }
-                pub fn change_item_price_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) {
-                    self.inner.change_item_price_dollar(change)
+                pub fn change_item_price_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) -> &mut Self {
+                    self.inner.change_item_price_dollar(change);
+                    self
                 }
-                pub fn change_items_sold<F: Fn(&mut u32) -> ()>(&mut self, change: F) {
-                    self.inner.change_items_sold(change)
+                pub fn change_items_sold<F: Fn(&mut u32) -> ()>(&mut self, change: F) -> &mut Self {
+                    self.inner.change_items_sold(change);
+                    self
                 }
-                pub fn change_item_cost_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) {
-                    self.inner.change_item_cost_dollar(change)
+                pub fn change_item_cost_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) -> &mut Self {
+                    self.inner.change_item_cost_dollar(change);
+                    self
                 }
-                pub fn change_items_produced<F: Fn(&mut u32) -> ()>(&mut self, change: F) {
-                    self.inner.change_items_produced(change)
+                pub fn change_items_produced<F: Fn(&mut u32) -> ()>(&mut self, change: F) -> &mut Self {
+                    self.inner.change_items_produced(change);
+                    self
                 }
-                pub fn change_name<F: Fn(&mut Name) -> ()>(&mut self, change: F) {
-                    self.inner.change_name(change)
+                pub fn change_name<F: Fn(&mut Name) -> ()>(&mut self, change: F) -> &mut Self {
+                    self.inner.change_name(change);
+                    self
                 }
-                pub fn change_data<F: Fn(&mut Data) -> ()>(&mut self, change: F) {
-                    self.inner.change_data(change)
+                pub fn change_data<F: Fn(&mut Data) -> ()>(&mut self, change: F) -> &mut Self {
+                    self.inner.change_data(change);
+                    self
                 }
                 #[allow(dead_code)]
                 pub fn get_mut_item_price_dollar(&self) -> rsconnect::ReactiveBorrowGuard<f32> {
@@ -488,23 +496,29 @@ mod reactive_macro_tests {
             }
             #[allow(dead_code)]
             impl<Name: AsRef<str> + 'static, Data: BusinessData> business::ReactiveBorrow<Name, Data> {
-                pub fn change_item_price_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) {
+                pub fn change_item_price_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) -> &mut Self {
                     rsconnect::change_reactive_inner_field!(self, change_item_price_dollar, change);
+                    self
                 }
-                pub fn change_items_sold<F: Fn(&mut u32) -> ()>(&mut self, change: F) {
+                pub fn change_items_sold<F: Fn(&mut u32) -> ()>(&mut self, change: F) -> &mut Self {
                     rsconnect::change_reactive_inner_field!(self, change_items_sold, change);
+                    self
                 }
-                pub fn change_item_cost_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) {
+                pub fn change_item_cost_dollar<F: Fn(&mut f32) -> ()>(&mut self, change: F) -> &mut Self {
                     rsconnect::change_reactive_inner_field!(self, change_item_cost_dollar, change);
+                    self
                 }
-                pub fn change_items_produced<F: Fn(&mut u32) -> ()>(&mut self, change: F) {
+                pub fn change_items_produced<F: Fn(&mut u32) -> ()>(&mut self, change: F) -> &mut Self {
                     rsconnect::change_reactive_inner_field!(self, change_items_produced, change);
+                    self
                 }
-                pub fn change_name<F: Fn(&mut Name) -> ()>(&mut self, change: F) {
+                pub fn change_name<F: Fn(&mut Name) -> ()>(&mut self, change: F) -> &mut Self {
                     rsconnect::change_reactive_inner_field!(self, change_name, change);
+                    self
                 }
-                pub fn change_data<F: Fn(&mut Data) -> ()>(&mut self, change: F) {
+                pub fn change_data<F: Fn(&mut Data) -> ()>(&mut self, change: F) -> &mut Self {
                     rsconnect::change_reactive_inner_field!(self, change_data, change);
+                    self
                 }
             }
         }

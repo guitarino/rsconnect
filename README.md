@@ -138,7 +138,7 @@ person.change_grandchildren(|grandchildren| {
 
 - **Fields become reactive properties:** each field is an independent signal; reads track dependencies and writes notify dependents.
 - **Trait methods become computed values:** `descendants_count` is memoized and recomputes only when `children` or `grandchildren` change and someone reads it.
-- **`change_*` closures are your actions:** they mutate the field in place through `&mut T`, so field types do not need to be cloneable.
+- **`change_*` closures are your actions:** they mutate the field in place through `&mut T`, so field types do not need to be cloneable. Each returns `&mut Self`, so changes chain in a single expression.
 
 `person::Reactive` is a cheap handle around shared state (`Rc` internally): cloning only increments a reference count, so every clone points to one object with no field copying. The handle survives `Box` and moves, and dropping the last reference disposes the object's scope and removes its nodes from the graph. Generated accessors carry your fields' visibility, so mark a field `pub` when other modules need to read or change it.
 
@@ -301,11 +301,14 @@ run_action(|| {
 // LOGS: profit 80
 ```
 
-A derived value can read across the boundary: `profit_dollar` calls getters on both children. The example above changes the nested field through a closure inside `run_action`, batching the whole mutation into one propagation pass. You can also reach the nested field directly, without batching: `get_mut_<field>` returns a `ReactiveBorrowGuard`, and `into_borrow` turns it into the nested object's borrow type, whose change methods mutate its own fields and notify dependents right away.
+A derived value can read across the boundary: `profit_dollar` calls getters on both children. The example above changes the nested field through a closure inside `run_action`, batching the whole mutation into one propagation pass. You can also reach the nested field directly, without batching: `get_mut_<field>` returns a `ReactiveBorrowGuard`, and `into_borrow` turns it into the nested object's borrow type, whose change methods mutate its own fields, notify dependents right away, and return `&mut Self` so changes chain.
 
 ```rust
-business.get_mut_sales().into_borrow().change_item_price_dollar(|price| *price = 30.0);
-// LOGS: profit 80
+business.get_mut_sales()
+    .into_borrow()
+    .change_item_price_dollar(|price| *price = 30.0)
+    .change_items_sold(|sold| *sold = 7);
+// LOGS: profit 110 (revenue 210 - cost 100)
 ```
 
 Dropping the outer object disposes the nested graph with it, because each object owns its scope and the scopes fall together.
@@ -538,7 +541,7 @@ What the macro generates for a struct `Foo`:
 
 - `mod module_name` holding `Reactive`, `ReactiveWeak`, and a private `ReactiveData` that owns one signal per field plus the object's scope.
 - `Reactive::new(init: Foo) -> Reactive`, which constructs the object and its wired derived structs.
-- `get_<field>(&self) -> SignalReadGuard<'_, T>` and `change_<field>(&mut self, |&mut T|)` for every field. Accessor visibility follows the field's visibility.
+- `get_<field>(&self) -> SignalReadGuard<'_, T>` and `change_<field>(&mut self, |&mut T|) -> &mut Self` for every field; the returned borrow lets further changes chain. Accessor visibility follows the field's visibility.
 - `get_mut_<field>(&self) -> ReactiveBorrowGuard<T>` for every field. On a nested reactive field, `into_borrow` yields the nested object's borrow type, whose change methods mutate its own fields directly (see Composing reactive structs).
 - `Clone` (just a reference count increment over shared state), `downgrade`/`upgrade` for weak handles, and an implementation of `ReactiveSource`.
 - A `Drop` implementation that disposes the object's scope, removing its nodes from the graph.

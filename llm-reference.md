@@ -59,7 +59,7 @@ drop(b); // disposes the object's scope; graph returns to baseline
 - Argument: module ident, then zero or more derived module paths (comma-separated, no trailing comma). Path forms: `path`, `path -> <Generics>`.
 - Generates, next to the struct:
   - `mod module_name` with private `ReactiveData` (one `rsconnect::Signal<T>` per field + owned `rsconnect::Scope`; `Drop` disposes it), public `Reactive` (holds `Rc<ReactiveData>`; `Clone` is a reference-count increment only, `downgrade() -> ReactiveWeak`, `Drop`-safe moves, `Box`-stable) and `ReactiveWeak` (`upgrade() -> Option<Reactive>`). Implements `rsconnect::ReactiveSource`.
-  - On `Reactive`: `new(init: YourStruct) -> Self`; per field `get_<field>(&self) -> SignalReadGuard<'_, T>`, `change_<field>(&mut self, F: Fn(&mut T))`, and `get_mut_<field>(&self) -> ReactiveBorrowGuard<T>` (`.into_borrow()` gives the nested object's borrow type for direct nested-field mutation when the field is itself a reactive struct); per wired derived path `derived_<last_segment>(&self) -> &path::Struct<...>`; construction wires derived structs after the reactive object.
+  - On `Reactive`: `new(init: YourStruct) -> Self`; per field `get_<field>(&self) -> SignalReadGuard<'_, T>`, `change_<field>(&mut self, F: Fn(&mut T)) -> &mut Self` (chainable), and `get_mut_<field>(&self) -> ReactiveBorrowGuard<T>` (`.into_borrow()` gives the nested object's borrow type for direct nested-field mutation when the field is itself a reactive struct); per wired derived path `derived_<last_segment>(&self) -> &path::Struct<...>`; construction wires derived structs after the reactive object.
 - Accessor visibility equals field visibility: make fields `pub` for cross-module access.
 - Struct generics are carried through everything generated.
 - Field types need `'static`; `change_*` mutates in place via `&mut T`, so no `Clone` needed.
@@ -78,7 +78,7 @@ drop(b); // disposes the object's scope; graph returns to baseline
 
 | You write | Generated |
 |---|---|
-| struct field `foo` | `get_foo() -> SignalReadGuard<'_, T>`, `change_foo(\|&mut T\|)` |
+| struct field `foo` | `get_foo() -> SignalReadGuard<'_, T>`, `change_foo(\|&mut T\|) -> &mut Self` (chainable) |
 | struct field `foo` (nested reactive) | `get_mut_foo() -> ReactiveBorrowGuard<T>`; `.into_borrow()` gives the nested object's borrow type with its change methods |
 | trait method `foo` | `get_foo() -> ComputedRef<'_, R>` (memo) |
 | `#[reactive(m, d)]` | module `m::Reactive`, accessor `derived_d()` |
@@ -108,7 +108,7 @@ Introspection: `count() -> (usize, usize)` ((nodes, links); assert baseline afte
 
 ## Gotchas
 
-1. Read with `*x.get_foo()` (deref the guard); `change_foo` needs `&mut` on the reactive handle.
+1. Read with `*x.get_foo()` (deref the guard); `change_foo` needs `&mut` on the reactive handle and returns `&mut Self`, so changes chain.
 2. Clone the reactive struct inside the effect's setup block (`effect({ let x = x.clone(); move || ... })`); the effect keeps the object alive by design.
 3. Nested-reactive mutation has two forms: the `change_<field>` closure must be wrapped in `run_action` (unbatched nested writes panic on mid-write reads), while `get_mut_<field>().into_borrow().change_...()` notifies directly with no batching. Multi-write batches go in `run_action` too.
 4. Dropping the last `Reactive` reference disposes its scope and nested graph; `rsconnect::count()` verifies return to baseline.
