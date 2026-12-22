@@ -686,29 +686,22 @@ mod ex_report_observe {
             pages: 12,
         });
 
-        let saved = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let changes = std::rc::Rc::new(std::cell::Cell::new(0));
         let handle = effect({
             let report = report.clone();
-            let saved = saved.clone();
+            let changes = changes.clone();
             move || {
-                report.observe_all(); // subscribe to every field
-                saved.borrow_mut().push(format!(
-                    "{} ({} pages)",
-                    *report.get_title(),
-                    *report.get_pages()
-                ));
+                report.observe_all(); // subscribe to every field; no value read here
+                changes.set(changes.get() + 1);
             }
         });
+        assert_eq!(changes.get(), 1);
 
         report.change_pages(|pages| *pages = 14);
+        assert_eq!(changes.get(), 2);
 
-        assert_eq!(
-            *saved.borrow(),
-            vec![
-                "Q3 Results (12 pages)".to_string(),
-                "Q3 Results (14 pages)".to_string()
-            ]
-        );
+        report.change_title(|title| *title = "Q3 Final".to_string());
+        assert_eq!(changes.get(), 3);
 
         handle.dispose();
         drop(report);

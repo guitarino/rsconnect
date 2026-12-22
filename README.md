@@ -211,7 +211,7 @@ Each sync overwrites every field in one direction; there is no per-field merging
 
 ### Observing every field
 
-`observe_all` performs a tracked read of every field's signal. Inside an effect, one call subscribes it to the entire object, which is how you save or sync whole objects whenever any field changes — paired with `sync_to`, the `Into` conversion, or your own persistence code. No field bounds are needed: unlike the conversion and the sync, observation only reads.
+`observe_all` performs a tracked read of every field's signal. Inside an effect it subscribes to the entire object without your code naming any field — useful for change counters, and for saving or syncing whole objects whenever any field changes, paired with `sync_to`, the `Into` conversion, or your own persistence code. No field bounds are needed: unlike the conversion and the sync, observation only reads.
 
 ```rust
 use rsconnect::{effect, Observe};
@@ -228,18 +228,24 @@ let mut report = report::Reactive::new(Report {
     pages: 12,
 });
 
-// An effect that saves the whole object on every change:
+let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+
 effect({
     let report = report.clone();
+    let changes = changes.clone();
     move || {
-        report.observe_all(); // subscribe to every field
-        println!("saved {} ({} pages)", *report.get_title(), *report.get_pages());
+        report.observe_all(); // subscribe to every field; no value read here
+        changes.set(changes.get() + 1);
+        println!("the report has changed {} time(s)", changes.get());
     }
 });
-// LOGS: saved Q3 Results (12 pages)
+// LOGS: the report has changed 1 time(s)
 
 report.change_pages(|pages| *pages = 14);
-// LOGS: saved Q3 Results (14 pages)
+// LOGS: the report has changed 2 time(s)
+
+report.change_title(|title| *title = "Q3 Final".to_string());
+// LOGS: the report has changed 3 time(s)
 ```
 
 Observation covers one object instance and its own fields. A nested reactive field is observed as a handle: swapping the nested object re-runs the effect, but changes inside the nested object do not reach it through the parent's observation.

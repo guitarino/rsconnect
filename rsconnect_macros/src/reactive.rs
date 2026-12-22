@@ -667,8 +667,6 @@ mod reactive_macro_tests {
 
         let result = reactive(attr, doc_struct).unwrap().to_string();
 
-        // The generated `Into<SealedDoc<T>> for &Reactive<T>` impl merges the
-        // struct's own where-clause predicate with one Clone bound per field.
         let expected_source = quote! {
             impl<T> Into<SealedDoc<T>> for &Reactive<T>
             where
