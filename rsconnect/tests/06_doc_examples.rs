@@ -634,3 +634,37 @@ mod ex_shared_payroll {
         assert_eq!(*contractor.get_net_pay_dollar(), 750.0); // untouched
     }
 }
+
+mod ex_report_sync {
+    use rsconnect::InertSync;
+    use rsconnect_macros::reactive;
+
+    #[reactive(report)]
+    struct Report {
+        title: String,
+        pages: u32,
+    }
+
+    #[test]
+    fn sync_with_an_inert_struct() {
+        let mut report = report::Reactive::new(Report {
+            title: "Q3 Results".to_string(),
+            pages: 12,
+        });
+
+        // An inert struct edited outside the graph...
+        let mut draft = Report {
+            title: "Q3 Results (final)".to_string(),
+            pages: 14,
+        };
+
+        report.sync_from(&draft);
+        assert_eq!(*report.get_title(), "Q3 Results (final)");
+        assert_eq!(*report.get_pages(), 14);
+
+        // ...and back out again after further changes inside the graph.
+        report.change_pages(|pages| *pages = 16);
+        report.sync_to(&mut draft);
+        assert_eq!(draft.pages, 16);
+    }
+}

@@ -206,6 +206,45 @@ mod business_file {
                 }
             }
         }
+
+        #[allow(clippy::clone_on_copy)]
+        impl<Name: AsRef<str> + 'static, Data: BusinessData>
+            rsconnect::InertSync<Business<Name, Data>> for Reactive<Name, Data>
+        where
+            for<'__> <f32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <u32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <f32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <u32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <Name as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <Data as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <business_metadata_file::business_metadata::Reactive as rsconnect::TypeIdentity<'__>>::This:
+                Clone,
+        {
+            fn sync_from(&mut self, inert_object: &Business<Name, Data>) {
+                rsconnect::run_action(|| {
+                    self.change_item_price_dollar(|value| {
+                        *value = inert_object.item_price_dollar.clone()
+                    });
+                    self.change_items_sold(|value| *value = inert_object.items_sold.clone());
+                    self.change_item_cost_dollar(|value| {
+                        *value = inert_object.item_cost_dollar.clone()
+                    });
+                    self.change_items_produced(|value| *value = inert_object.items_produced.clone());
+                    self.change_name(|value| *value = inert_object.name.clone());
+                    self.change_data(|value| *value = inert_object.data.clone());
+                    self.change_metadata(|value| *value = inert_object.metadata.clone());
+                });
+            }
+            fn sync_to(&self, inert_object: &mut Business<Name, Data>) {
+                inert_object.item_price_dollar = self.get_item_price_dollar().clone();
+                inert_object.items_sold = self.get_items_sold().clone();
+                inert_object.item_cost_dollar = self.get_item_cost_dollar().clone();
+                inert_object.items_produced = self.get_items_produced().clone();
+                inert_object.name = self.get_name().clone();
+                inert_object.data = self.get_data().clone();
+                inert_object.metadata = self.get_metadata().clone();
+            }
+        }
     }
 
     impl<Name: AsRef<str> + 'static, Data: BusinessData> business::Reactive<Name, Data> {
@@ -757,5 +796,33 @@ mod test {
         let b_inert: Business<String, AddressData> = (&b).into();
 
         assert_eq!(b_inert.item_cost_dollar, 11.0)
+    }
+
+    #[test]
+    fn manual_inert_sync_works() {
+        let mut b = business::Reactive::new(Business {
+            item_cost_dollar: 10.0,
+            item_price_dollar: 20.0,
+            items_produced: 10,
+            items_sold: 6,
+            name: "Squid Games".to_string(),
+            data: AddressData {
+                unit: 100,
+                street: "main st",
+            },
+            metadata: business_metadata::Reactive::new(BusinessMetadata { worker_count: 7 }),
+        });
+
+        let mut inert: Business<String, AddressData> = (&b).into();
+        inert.item_price_dollar = 30.0;
+
+        rsconnect::InertSync::sync_from(&mut b, &inert);
+        assert_eq!(*b.get_item_price_dollar(), 30.0);
+        assert_eq!(*b.get_total_revenue_dollar(), 180.0);
+
+        b.change_items_sold(|val| *val = 9);
+        rsconnect::InertSync::sync_to(&b, &mut inert);
+        assert_eq!(inert.items_sold, 9);
+        assert_eq!(inert.name, "Squid Games");
     }
 }

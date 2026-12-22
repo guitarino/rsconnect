@@ -172,6 +172,43 @@ assert_eq!(inert.pages, 14); // the snapshot keeps its value
 
 The inert struct keeps the values from conversion time; later changes stay out of it. Every field type must be `Clone`. A field that is itself a reactive struct clones as a handle instead, so both structs share one live nested object whose signals keep tracking.
 
+### Syncing with an inert struct
+
+`InertSync` moves values in both directions between a reactive object and its plain struct form. `sync_from` pushes each inert field value into its signal; `sync_to` reads each value back out into an inert object. It is the two-way counterpart of the `Into` conversion, with the same bounds: every field type must be `Clone`, and the struct's own where-clause predicates carry through to the impl.
+
+```rust
+use rsconnect::InertSync;
+use rsconnect_macros::reactive;
+
+#[reactive(report)]
+struct Report {
+    title: String,
+    pages: u32,
+}
+
+let mut report = report::Reactive::new(Report {
+    title: "Q3 Results".to_string(),
+    pages: 12,
+});
+
+// An inert struct edited outside the graph...
+let mut draft = Report {
+    title: "Q3 Results (final)".to_string(),
+    pages: 14,
+};
+
+report.sync_from(&draft);
+assert_eq!(*report.get_title(), "Q3 Results (final)");
+assert_eq!(*report.get_pages(), 14);
+
+// ...and back out again after further changes inside the graph.
+report.change_pages(|pages| *pages = 16);
+report.sync_to(&mut draft);
+assert_eq!(draft.pages, 16);
+```
+
+Each sync overwrites every field in one direction; there is no per-field merging, so sync a direction as a whole. `sync_from` batches its writes with `run_action`, so effects observe one consistent state and flush exactly once per sync instead of once per field; `sync_to` only reads signals, so it notifies nothing. Like the conversion, syncing only reads and writes existing signals and adds nothing to the graph, and a nested reactive field syncs as a shared handle rather than a copy.
+
 ### Derived values: `#[reactive_derived]`
 
 A trait with default method bodies describes how a reactive object's derived values are computed. Each method becomes a memo: evaluated lazily, recomputed when its dependencies change, and propagated only when the result actually changes. The macro generates a `get_<method>()` accessor for every method, returning a borrowed view (`ComputedRef`) that dereferences to the value:
@@ -574,6 +611,7 @@ What the macro generates for a struct `Foo`:
 - `get_<field>(&self) -> SignalReadGuard<'_, T>` and `change_<field>(&mut self, |&mut T|) -> &mut Self` for every field; the returned borrow lets further changes chain. Accessor visibility follows the field's visibility.
 - `get_mut_<field>(&self) -> ReactiveBorrowGuard<T>` for every field. On a nested reactive field, `into_borrow` yields the nested object's borrow type, whose change methods mutate its own fields directly (see Composing reactive structs).
 - `Into<Foo> for &Foo`: a shallow clone into the plain struct form, reading each field out of its signal. Field types must be `Clone`; a nested reactive field clones as a handle and stays shared with the original (see Cloning into an inert struct).
+- `InertSync<Foo> for Reactive`: two-way field syncing with the plain struct form. `sync_from(&mut self, &Foo)` writes each inert field value into its signal; `sync_to(&self, &mut Foo)` reads each value back out. Same `Clone` bounds and where-clause carry-through as the `Into` conversion (see Syncing with an inert struct).
 - `Clone` (just a reference count increment over shared state), `downgrade`/`upgrade` for weak handles, and an implementation of `ReactiveSource`.
 - A `Drop` implementation that disposes the object's scope, removing its nodes from the graph.
 
