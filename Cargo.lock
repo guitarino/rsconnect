@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "assert_no_alloc",
  "futures",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect_macros"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "pretty_assertions",
  "proc-macro2",
