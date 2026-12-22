@@ -181,6 +181,7 @@ mod business_file {
             }
         }
 
+        #[allow(clippy::from_over_into, clippy::clone_on_copy)]
         impl<Name: AsRef<str> + 'static, Data: BusinessData> Into<Business<Name, Data>>
             for &Reactive<Name, Data>
         where
