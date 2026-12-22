@@ -238,7 +238,7 @@ fn unchecked_guard_blocks_checked_reads_and_writes() {
             "{label} must be rejected while an unchecked guard is outstanding"
         ));
         if label == "write" {
-            assert!(panic_msg(&err).contains("unchecked mutable borrow"));
+            assert!(panic_msg(&err).contains("write guard"));
         }
     }
 
@@ -264,4 +264,117 @@ fn unchecked_guard_blocks_regular_mutations() {
             "{label} must conflict with the outstanding unchecked guard"
         );
     }
+}
+
+// ---- unchecked-write exclusivity vs. checked guards ----
+
+/// An unchecked write is exclusive: creating it is rejected while a shared
+/// read guard is outstanding for the same node. samara allows stacked read
+/// borrows, so this was previously NOT caught — the guard would have aliased
+/// the value through its raw pointer. The registry counts live read guards
+/// explicitly; the rejected attempt leaves no stale registry state.
+#[test]
+fn unchecked_write_rejected_while_read_guard_held() {
+    let s = signal(5u32);
+    let read = s.read();
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ug = unsafe { s.get_mut_unchecked() };
+    }));
+    let err = outcome.expect_err("unchecked write must be rejected while a read guard is held");
+    assert!(panic_msg(&err).contains("read guard"));
+
+    // Dropping the read guard fully releases the registry: the unchecked write
+    // then succeeds (the caught panic above registered nothing).
+    drop(read);
+    let mut ug = unsafe { s.get_mut_unchecked() };
+    *ug += 5;
+    assert_eq!(*ug, 10);
+}
+
+/// An unchecked write is rejected while a checked `SignalWriteGuard` is
+/// outstanding. samara would also reject this as a side effect of its
+/// `WRITING`/`READ_MASK` conflict, but rsconnect now checks explicitly and
+/// names the offending guard kind.
+#[test]
+fn unchecked_write_rejected_while_write_guard_held() {
+    let s = signal(5u32);
+    let write = s.write();
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ug = unsafe { s.get_mut_unchecked() };
+    }));
+    let err = outcome.expect_err("unchecked write must be rejected while a write guard is held");
+    assert!(panic_msg(&err).contains("write guard"));
+
+    drop(write);
+    let mut ug = unsafe { s.get_mut_unchecked() };
+    *ug += 5;
+    assert_eq!(*ug, 10);
+}
+
+/// While an unchecked guard is outstanding, the public node-key constructors
+/// are rejected too: every guard path validates against the same borrow
+/// registry. (`SignalReadGuard::new*` previously succeeded here — samara allows
+/// stacked read borrows — aliasing the value through the guard's raw pointer.)
+#[test]
+fn unchecked_guard_blocks_public_guard_constructors() {
+    let s = signal(1u32);
+    let key = s.key();
+    let _ug = unsafe { s.get_mut_unchecked() };
+
+    for label in [
+        "SignalReadGuard::new",
+        "SignalReadGuard::new_untracked",
+        "SignalWriteGuard::new",
+    ] {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match label {
+            "SignalReadGuard::new" => {
+                let _r: rsconnect::SignalReadGuard<'_, u32> = rsconnect::SignalReadGuard::new(key);
+            }
+            "SignalReadGuard::new_untracked" => {
+                let _r: rsconnect::SignalReadGuard<'_, u32> =
+                    rsconnect::SignalReadGuard::new_untracked(key);
+            }
+            _ => {
+                let _w: rsconnect::SignalWriteGuard<'_, u32> =
+                    rsconnect::SignalWriteGuard::new(key);
+            }
+        }));
+        let err = outcome.expect_err(&format!(
+            "{label} must be rejected while an unchecked guard is outstanding"
+        ));
+        assert!(panic_msg(&err).contains("write guard"));
+    }
+}
+
+/// Shared read borrows stack legitimately, so the exclusivity check counts
+/// them: one remaining read guard is enough to reject an unchecked write, and
+/// dropping all of them re-enables it.
+#[test]
+fn stacked_read_guards_block_and_release_cleanly() {
+    let s = signal(1u32);
+    let tracked = s.read();
+    let peeked = s.peek();
+
+    // Both guards outstanding: rejected.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ug = unsafe { s.get_mut_unchecked() };
+    }));
+    let err = outcome.expect_err("must be rejected while read guards are held");
+    assert!(panic_msg(&err).contains("read guard"));
+
+    // One dropped: the other still counts, so still rejected.
+    drop(tracked);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ug = unsafe { s.get_mut_unchecked() };
+    }));
+    let err = outcome.expect_err("must be rejected while a read guard is held");
+    assert!(panic_msg(&err).contains("read guard"));
+
+    // All dropped: the unchecked write succeeds (registry fully released).
+    drop(peeked);
+    let mut ug = unsafe { s.get_mut_unchecked() };
+    *ug += 1;
+    assert_eq!(*ug, 2);
 }

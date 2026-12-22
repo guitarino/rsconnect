@@ -4,48 +4,122 @@
 
 use crate::types::{Location, NodeKey};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::marker::PhantomData;
 use std::ops::{AddAssign, Deref, DerefMut};
 
 thread_local! {
-    /// Node keys with an outstanding [`SignalUnsafeWriteGuard`]. Enforces that
-    /// at most one unchecked mutable access exists per signal node at a time,
-    /// without using samara's `WRITING` borrow state, so enforcement causes no
-    /// dependent read-panic and no signal notification.
-    static ACTIVE_UNCHECKED_WRITES: RefCell<HashSet<NodeKey>> = RefCell::new(HashSet::new());
+    /// Outstanding guards per signal node, enforcing plain Rust borrow rules
+    /// at the rsconnect layer across every guard kind: shared borrows stack
+    /// (`reads` counts [`SignalReadGuard`]s), while an exclusive write borrow
+    /// (`writes`, held by either a [`SignalWriteGuard`] or a
+    /// [`SignalUnsafeWriteGuard`]) excludes everything else. samara's own
+    /// borrow state only sees the guards it hands out itself — it knows nothing
+    /// about unchecked writes (which register no `WRITING` borrow) and allows
+    /// stacked read borrows — so this registry is what makes exclusivity
+    /// explicit for every guard kind.
+    static ACTIVE_BORROWS: RefCell<HashMap<NodeKey, BorrowCounts>> = RefCell::new(HashMap::new());
 }
 
-/// Registers an outstanding unchecked write for `key`, panicking if one is
-/// already outstanding (enforces single-access exclusivity per node).
-fn acquire_unchecked_write(key: NodeKey) {
-    let inserted = ACTIVE_UNCHECKED_WRITES.with(|writes| writes.borrow_mut().insert(key));
-    if !inserted {
-        panic!(
-            "an unchecked mutable borrow is already outstanding for this signal; \
-             drop it before borrowing again"
-        );
-    }
+/// Outstanding guard counts for one signal node.
+#[derive(Default)]
+struct BorrowCounts {
+    /// Outstanding shared read borrows ([`SignalReadGuard`]); they stack, so
+    /// this can exceed 1.
+    reads: usize,
+    /// Outstanding exclusive write borrows ([`SignalWriteGuard`] or
+    /// [`SignalUnsafeWriteGuard`]); at most one — while nonzero, no guard of
+    /// any kind may be acquired on the node.
+    writes: usize,
 }
 
-/// Releases the unchecked-write registration for `key`. Tolerant of an absent
-/// key (a no-op).
-fn release_unchecked_write(key: NodeKey) {
-    ACTIVE_UNCHECKED_WRITES.with(|writes| {
-        writes.borrow_mut().remove(&key);
+/// Panics if `key` is borrowed in any way: read guards stack onto each other,
+/// but an exclusive write of either kind excludes everything else. Check-only —
+/// records nothing, so a panic leaves the registry clean. Exclusive
+/// acquisitions call this *before* touching samara, so every cross-kind
+/// conflict is reported by this registry rather than incidentally by samara's
+/// borrow state.
+fn ensure_can_write(key: NodeKey) {
+    ACTIVE_BORROWS.with(|borrows| {
+        if let Some(counts) = borrows.borrow().get(&key) {
+            if counts.reads > 0 {
+                panic!(
+                    "cannot borrow a signal as writable while a read guard is already \
+                     outstanding for it; drop the read guard first"
+                );
+            }
+            if counts.writes > 0 {
+                panic!(
+                    "cannot borrow a signal as writable while a write guard is already \
+                     outstanding for it; drop the write guard first"
+                );
+            }
+        }
     });
 }
 
-/// Panics if `key` has an outstanding unchecked mutable borrow, enforcing that
-/// an exclusive unchecked write cannot be mixed with checked reads/writes. The
-/// empty-set fast path keeps the common case (no outstanding unchecked guards)
-/// cheap.
-fn ensure_no_unchecked_write(key: NodeKey) {
-    ACTIVE_UNCHECKED_WRITES.with(|writes| {
-        let writes = writes.borrow();
-        if !writes.is_empty() && writes.contains(&key) {
-            panic!("cannot access a signal with an outstanding unchecked mutable borrow");
+/// Records an outstanding shared read borrow for `key`, panicking if an
+/// exclusive write is already outstanding (reads stack onto each other, never
+/// onto a write). The check runs before anything is recorded, so a panic leaves
+/// the registry untouched. Call after the underlying samara borrow has been
+/// acquired, so a samara-side panic (dead node, conflict) also leaves nothing
+/// recorded.
+fn acquire_read(key: NodeKey) {
+    ACTIVE_BORROWS.with(|borrows| {
+        let mut borrows = borrows.borrow_mut();
+        if let Some(counts) = borrows.get(&key)
+            && counts.writes > 0
+        {
+            panic!(
+                "cannot borrow a signal as readable while a write guard is already \
+                 outstanding for it; drop the write guard first"
+            );
+        }
+        borrows.entry(key).or_default().reads += 1;
+    });
+}
+
+/// Records an outstanding exclusive write borrow for `key`. Call after the
+/// underlying samara borrow/pin has been acquired, so a samara-side panic
+/// leaves nothing recorded; [`ensure_can_write`] should already have validated
+/// the node (this re-validates as a backstop and panics before recording on any
+/// conflict).
+fn acquire_write(key: NodeKey) {
+    ensure_can_write(key);
+    ACTIVE_BORROWS.with(|borrows| {
+        borrows.borrow_mut().entry(key).or_default().writes += 1;
+    });
+}
+
+/// Releases one shared read borrow for `key`. Tolerant of an absent entry (a
+/// no-op). The count cannot underflow: a read guard only exists after
+/// [`acquire_read`] recorded it, and no exclusive write can be acquired while
+/// that read is outstanding.
+fn release_read(key: NodeKey) {
+    ACTIVE_BORROWS.with(|borrows| {
+        let mut borrows = borrows.borrow_mut();
+        if let Some(counts) = borrows.get_mut(&key) {
+            counts.reads -= 1;
+            if counts.reads == 0 && counts.writes == 0 {
+                borrows.remove(&key);
+            }
+        }
+    });
+}
+
+/// Releases one exclusive write borrow for `key`. Tolerant of an absent entry
+/// (a no-op). The count cannot underflow: [`ensure_can_write`] allows at most
+/// one exclusive write outstanding, so a live write guard implies `writes > 0`
+/// here.
+fn release_write(key: NodeKey) {
+    ACTIVE_BORROWS.with(|borrows| {
+        let mut borrows = borrows.borrow_mut();
+        if let Some(counts) = borrows.get_mut(&key) {
+            counts.writes -= 1;
+            if counts.reads == 0 && counts.writes == 0 {
+                borrows.remove(&key);
+            }
         }
     });
 }
@@ -153,11 +227,8 @@ impl<T: 'static> Signal<T> {
     ///
     /// Wraps [`samara_signals::Signal::peek`](https://github.com/wuzekang/samara).
     pub fn peek(&self) -> SignalReadGuard<'_, T> {
-        ensure_no_unchecked_write(self.key());
-        SignalReadGuard {
-            inner: self.inner.peek(),
-            _marker: PhantomData,
-        }
+        let key = self.key();
+        SignalReadGuard::from_inner(key, self.inner.peek())
     }
 
     /// Borrow-check and track, returning a read guard that dereferences to
@@ -165,11 +236,8 @@ impl<T: 'static> Signal<T> {
     ///
     /// Wraps [`samara_signals::Signal::read`](https://github.com/wuzekang/samara).
     pub fn read(&self) -> SignalReadGuard<'_, T> {
-        ensure_no_unchecked_write(self.key());
-        SignalReadGuard {
-            inner: self.inner.read(),
-            _marker: PhantomData,
-        }
+        let key = self.key();
+        SignalReadGuard::from_inner(key, self.inner.read())
     }
 
     /// Acquire exclusive borrow, returning a write guard. Subscribers are
@@ -177,11 +245,11 @@ impl<T: 'static> Signal<T> {
     ///
     /// Wraps [`samara_signals::Signal::write`](https://github.com/wuzekang/samara).
     pub fn write(&self) -> SignalWriteGuard<'_, T> {
-        ensure_no_unchecked_write(self.key());
-        SignalWriteGuard {
-            inner: self.inner.write(),
-            _marker: PhantomData,
-        }
+        let key = self.key();
+        // Validate exclusivity before samara so the borrow registry — not
+        // samara's incidental `READ_MASK` conflict — reports cross-kind clashes.
+        ensure_can_write(key);
+        SignalWriteGuard::from_inner(key, self.inner.write())
     }
 
     /// Borrow the value through a callback and track it as a dependency,
@@ -214,7 +282,9 @@ impl<T: 'static> Signal<T> {
     /// [`SignalUnsafeWriteGuard::new`], which holds the pointer-grabbing
     /// mechanism and the full safety contract. The guard also pins a shared
     /// read borrow so the value slot stays alive (and un-reusable) for the
-    /// guard's lifetime.
+    /// guard's lifetime. The guard is exclusive: creating it panics while any
+    /// [`SignalReadGuard`], [`SignalWriteGuard`], or other unchecked write is
+    /// outstanding for the same node.
     ///
     /// Writes through the returned guard do not notify dependents (like
     /// [`Signal::set_silent`]).
@@ -255,6 +325,13 @@ impl Signal<bool> {
 /// is active) and validates liveness/generation at acquisition, so the raw
 /// pointer it derefs through cannot be aliased by a reused slot.
 ///
+/// The guard is **exclusive**: creating it panics if any [`SignalReadGuard`],
+/// [`SignalWriteGuard`], or another unchecked write is already outstanding for
+/// the same node. rsconnect's per-node borrow registry enforces that rule
+/// explicitly across every guard kind; samara's own borrow state only sees the
+/// guards it hands out itself (it knows nothing about unchecked writes and
+/// allows stacked reads), so it cannot enforce exclusivity on its own.
+///
 /// Created through [`SignalUnsafeWriteGuard::new`], which is `unsafe` because
 /// the guard aliases the value outside samara's exclusive-borrow discipline.
 ///
@@ -269,7 +346,12 @@ pub struct SignalUnsafeWriteGuard<'a, T> {
     // `PENDING_REMOVE` and *defers* freeing it until the guard drops. The raw
     // `ptr` below therefore cannot be aliased by a reused slot for as long as
     // this guard is alive.
-    _read_guard: SignalReadGuard<'a, T>,
+    //
+    // Held as a raw samara borrow on purpose: it is an internal liveness pin,
+    // not a user-visible guard, so it stays out of rsconnect's borrow registry
+    // (which would otherwise make the node look read-borrowed by its own
+    // exclusive write).
+    _read_guard: samara_signals::SignalReadGuard<'a, T>,
     ptr: *mut T,
     key: NodeKey,
     _marker: PhantomData<&'a mut T>,
@@ -284,24 +366,32 @@ impl<T: 'static> SignalUnsafeWriteGuard<'_, T> {
     /// a raw pointer to the value through [`Signal::with_untracked`], whose
     /// read pin is released when the call returns, and the guard derefs
     /// through it. To keep that escaped pointer from dangling, the guard also
-    /// holds a [`SignalReadGuard::new_untracked`] read borrow for its whole
-    /// lifetime: it registers no `WRITING` borrow (so it triggers neither samara's
-    /// write-conflict panic nor a dependent notification) but pins
-    /// `READ_MASK`, so a concurrent disposal defers the slot free
-    /// (`PENDING_REMOVE`) instead of freeing and reusing the slot underneath
-    /// the raw pointer.
+    /// holds a raw samara read borrow for its whole lifetime (deliberately
+    /// unregistered in rsconnect's borrow registry, since it is an internal
+    /// liveness pin rather than a user-visible guard): it registers no
+    /// `WRITING` borrow (so it triggers neither samara's write-conflict panic
+    /// nor a dependent notification) but pins `READ_MASK`, so a concurrent
+    /// disposal defers the slot free (`PENDING_REMOVE`) instead of freeing and
+    /// reusing the slot underneath the raw pointer.
     ///
     /// Writes through the guard do not notify dependents (like
     /// [`Signal::set_silent`]).
+    ///
+    /// The guard is exclusive: this panics if any [`SignalReadGuard`],
+    /// [`SignalWriteGuard`], or other unchecked write is already outstanding
+    /// for the node.
     ///
     /// # Safety
     ///
     /// The caller must uphold the guard's aliasing contract for as long as
     /// the guard lives:
     ///
-    /// - the value must not be touched through any other means: no
-    ///   `read`/`peek`/`write`/`with`/`update`/`set` on this signal beyond the
-    ///   guard's own held read borrow, and no other unchecked guard over it;
+    /// - the value must not be touched through any other means. Guard-based
+    ///   access is enforced at runtime: creating any [`SignalReadGuard`],
+    ///   [`SignalWriteGuard`], or another unchecked write while this guard
+    ///   lives panics. Direct accessors (`get`, `get_untracked`, `set`,
+    ///   `set_silent`, `update`, `with`, `with_untracked`, `track`) are *not*
+    ///   checked and remain a caller obligation;
     /// - no `WRITING` borrow may be acquired on this signal while the guard
     ///   lives (samara panics on such a conflict, which is the intended guard:
     ///   it blocks replacing or re-borrowing the field mid-change).
@@ -312,17 +402,20 @@ impl<T: 'static> SignalUnsafeWriteGuard<'_, T> {
     /// objects use this through `crate::change_reactive_inner_field!`, the
     /// only sanctioned access path; see [`ReactiveBorrowGuard`](crate::ReactiveBorrowGuard).
     pub unsafe fn new(signal: &Signal<T>) -> Self {
-        // Acquire the held read borrow FIRST: it gen-checks that the node is
-        // live and pins `READ_MASK` so disposal defers the slot free
-        // (`PENDING_REMOVE`) instead of freeing/reusing the slot underneath
-        // the escaped pointer.
+        // Explicit exclusivity: no guard of any kind may be outstanding for
+        // this node. Checked before anything is recorded, so a caught panic
+        // leaves the registry clean.
         let key = signal.key();
-        // Validate liveness/generation and pin `READ_MASK` so disposal defers
-        // the slot free (`PENDING_REMOVE`) instead of freeing/reusing it.
-        let _read_guard = SignalReadGuard::new_untracked(key);
-        // Enforce single-access exclusivity for this node at the rsconnect
-        // layer (no `WRITING` borrow, so no dependent read-panic / notification).
-        acquire_unchecked_write(key);
+        ensure_can_write(key);
+        // Acquire the held read pin FIRST: it gen-checks that the node is live
+        // and pins `READ_MASK` so disposal defers the slot free (`PENDING_REMOVE`)
+        // instead of freeing/reusing the slot underneath the escaped pointer.
+        // It may panic on a disposed/reused node; nothing has been recorded yet,
+        // so unwinding leaves no stale state.
+        let _read_guard = samara_signals::SignalReadGuard::new_untracked(key.to_inner());
+        // Record the exclusive write at the rsconnect layer (no `WRITING`
+        // borrow, so no dependent read-panic and no notification).
+        acquire_write(key);
         // The closure's `&T` is pinned only for the call; casting to a raw
         // pointer escapes it. The held read guard above keeps the slot alive,
         // so the escaped pointer stays valid until this guard drops.
@@ -352,10 +445,10 @@ impl<T> DerefMut for SignalUnsafeWriteGuard<'_, T> {
 
 impl<T> Drop for SignalUnsafeWriteGuard<'_, T> {
     fn drop(&mut self) {
-        // Release the single-access registration; the held `_read_guard` then
-        // releases its shared borrow (and frees any `PENDING_REMOVE` slot) via
-        // its own `Drop`. No dependent notification is sent.
-        release_unchecked_write(self.key);
+        // Release the exclusive write registration; the held `_read_guard` then
+        // releases its shared pin (and frees any `PENDING_REMOVE` slot) via its
+        // own `Drop`. No dependent notification is sent.
+        release_write(self.key);
     }
 }
 
@@ -373,9 +466,16 @@ impl AddAssign<i32> for Signal<i32> {
 /// Exclusive borrow of a signal's value; notifies subscribers when the guard
 /// drops.
 ///
+/// rsconnect's per-node borrow registry enforces plain Rust borrow rules across
+/// every guard kind: while this exclusive write lives, creating a
+/// [`SignalReadGuard`] or a [`SignalUnsafeWriteGuard`] for the same node
+/// panics — and conversely, the constructors below panic while an exclusive
+/// write of either kind is outstanding. Read borrows, by contrast, stack.
+///
 /// Wraps [`samara_signals::SignalWriteGuard`](https://github.com/wuzekang/samara).
 pub struct SignalWriteGuard<'a, T> {
     inner: samara_signals::SignalWriteGuard<'a, T>,
+    key: NodeKey,
     _marker: PhantomData<&'a mut T>,
 }
 
@@ -386,10 +486,31 @@ impl<T> SignalWriteGuard<'_, T> {
     ///
     /// Wraps [`samara_signals::SignalWriteGuard::new`](https://github.com/wuzekang/samara).
     pub fn new(node: NodeKey) -> Self {
+        // Validate exclusivity before samara so the borrow registry reports
+        // cross-kind clashes (e.g. an outstanding unchecked write) explicitly.
+        ensure_can_write(node);
+        let inner = samara_signals::SignalWriteGuard::new(node.to_inner());
+        Self::from_inner(node, inner)
+    }
+}
+
+impl<'a, T> SignalWriteGuard<'a, T> {
+    /// Wraps an already-acquired samara write borrow and records it in the
+    /// borrow registry. Used by [`Signal::write`] and `new`, which acquire
+    /// through the signal handle / node key before wrapping.
+    fn from_inner(key: NodeKey, inner: samara_signals::SignalWriteGuard<'a, T>) -> Self {
+        acquire_write(key);
         Self {
-            inner: samara_signals::SignalWriteGuard::new(node.to_inner()),
+            inner,
+            key,
             _marker: PhantomData,
         }
+    }
+}
+
+impl<T> Drop for SignalWriteGuard<'_, T> {
+    fn drop(&mut self) {
+        release_write(self.key);
     }
 }
 
@@ -415,9 +536,16 @@ impl<T: 'static> DerefMut for SignalWriteGuard<'_, T> {
 /// or release it early. A held read guard blocks writes and panics with a
 /// clear message.
 ///
+/// Read borrows stack (shared), but they exclude exclusive writes: rsconnect's
+/// per-node borrow registry rejects creating a [`SignalWriteGuard`] or a
+/// [`SignalUnsafeWriteGuard`] for the node while any read guard is outstanding,
+/// and the constructors below panic while an exclusive write of either kind
+/// lives.
+///
 /// Wraps [`samara_signals::SignalReadGuard`](https://github.com/wuzekang/samara).
 pub struct SignalReadGuard<'a, T> {
     inner: samara_signals::SignalReadGuard<'a, T>,
+    key: NodeKey,
     _marker: PhantomData<&'a T>,
 }
 
@@ -427,20 +555,36 @@ impl<T> SignalReadGuard<'_, T> {
     ///
     /// Wraps [`samara_signals::SignalReadGuard::new`](https://github.com/wuzekang/samara).
     pub fn new(node: NodeKey) -> Self {
-        Self {
-            inner: samara_signals::SignalReadGuard::new(node.to_inner()),
-            _marker: PhantomData,
-        }
+        let inner = samara_signals::SignalReadGuard::new(node.to_inner());
+        Self::from_inner(node, inner)
     }
 
     /// Borrow-check without registering a dependency.
     ///
     /// Wraps [`samara_signals::SignalReadGuard::new_untracked`](https://github.com/wuzekang/samara).
     pub fn new_untracked(node: NodeKey) -> Self {
+        let inner = samara_signals::SignalReadGuard::new_untracked(node.to_inner());
+        Self::from_inner(node, inner)
+    }
+}
+
+impl<'a, T> SignalReadGuard<'a, T> {
+    /// Wraps an already-acquired samara read borrow and records it in the
+    /// borrow registry. Used by [`Signal::read`] / [`Signal::peek`] and by the
+    /// node-key constructors above, all of which acquire before wrapping.
+    fn from_inner(key: NodeKey, inner: samara_signals::SignalReadGuard<'a, T>) -> Self {
+        acquire_read(key);
         Self {
-            inner: samara_signals::SignalReadGuard::new_untracked(node.to_inner()),
+            inner,
+            key,
             _marker: PhantomData,
         }
+    }
+}
+
+impl<T> Drop for SignalReadGuard<'_, T> {
+    fn drop(&mut self) {
+        release_read(self.key);
     }
 }
 
