@@ -245,6 +245,18 @@ mod business_file {
                 inert_object.metadata = self.get_metadata().clone();
             }
         }
+
+        impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::Observe for Reactive<Name, Data> {
+            fn observe_all(&self) {
+                self.get_item_price_dollar();
+                self.get_items_sold();
+                self.get_item_cost_dollar();
+                self.get_items_produced();
+                self.get_name();
+                self.get_data();
+                self.get_metadata();
+            }
+        }
     }
 
     impl<Name: AsRef<str> + 'static, Data: BusinessData> business::Reactive<Name, Data> {
@@ -824,5 +836,41 @@ mod test {
         rsconnect::InertSync::sync_to(&b, &mut inert);
         assert_eq!(inert.items_sold, 9);
         assert_eq!(inert.name, "Squid Games");
+    }
+
+    #[test]
+    fn manual_observe_all_works() {
+        let mut b = business::Reactive::new(Business {
+            item_cost_dollar: 10.0,
+            item_price_dollar: 20.0,
+            items_produced: 10,
+            items_sold: 6,
+            name: "Squid Games".to_string(),
+            data: AddressData {
+                unit: 100,
+                street: "main st",
+            },
+            metadata: business_metadata::Reactive::new(BusinessMetadata { worker_count: 7 }),
+        });
+
+        let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let handle = rsconnect::effect({
+            let b = b.clone();
+            let runs = runs.clone();
+            move || {
+                rsconnect::Observe::observe_all(&b);
+                runs.set(runs.get() + 1);
+            }
+        });
+        assert_eq!(runs.get(), 1);
+
+        b.change_item_price_dollar(|val| *val = 30.0);
+        assert_eq!(runs.get(), 2);
+
+        b.change_items_sold(|val| *val = 9);
+        assert_eq!(runs.get(), 3);
+
+        handle.dispose();
+        drop(b);
     }
 }

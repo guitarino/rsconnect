@@ -61,6 +61,7 @@ mod dispose;
 mod effect;
 mod future;
 mod inert;
+mod observe;
 mod reactive_borrow;
 mod reactive_source;
 mod readable;
@@ -78,6 +79,7 @@ pub use effect::{
 };
 pub use future::{Resource, ScopedFuture, ScopedTask, resource, scoped_future};
 pub use inert::{InertSync, TypeIdentity};
+pub use observe::Observe;
 pub use reactive_borrow::{AsBorrow, ReactiveBorrowGuard, ReactiveUnsafeInner};
 pub use reactive_source::ReactiveSource;
 pub use readable::Readable;

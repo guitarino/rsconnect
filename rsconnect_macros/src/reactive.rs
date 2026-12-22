@@ -24,6 +24,7 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
     let mut into_field_inits: Vec<TokenStream> = vec![];
     let mut sync_from_field_updates: Vec<TokenStream> = vec![];
     let mut sync_to_field_updates: Vec<TokenStream> = vec![];
+    let mut observe_field_reads: Vec<TokenStream> = vec![];
     let mut field_types: Vec<&syn::Type> = vec![];
 
     for field in &item_struct.fields {
@@ -91,6 +92,9 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
         });
         sync_to_field_updates.push(quote! {
             inert_object.#struct_ident = self.#get_method_ident().clone();
+        });
+        observe_field_reads.push(quote! {
+            self.#get_method_ident();
         });
         field_types.push(ty);
     }
@@ -218,6 +222,11 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
                 }
                 fn sync_to(&self, inert_object: &mut #struct_name #passed_generics) {
                     #(#sync_to_field_updates)*
+                }
+            }
+            impl #struct_generics rsconnect::Observe for Reactive #passed_generics #where_clause {
+                fn observe_all(&self) {
+                    #(#observe_field_reads)*
                 }
             }
             impl #struct_generics rsconnect::AsBorrow for Reactive #passed_generics #where_clause {
@@ -493,6 +502,16 @@ mod reactive_macro_tests {
                         inert_object.items_produced = self.get_items_produced().clone();
                         inert_object.name = self.get_name().clone();
                         inert_object.data = self.get_data().clone();
+                    }
+                }
+                impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::Observe for Reactive<Name, Data> {
+                    fn observe_all(&self) {
+                        self.get_item_price_dollar();
+                        self.get_items_sold();
+                        self.get_item_cost_dollar();
+                        self.get_items_produced();
+                        self.get_name();
+                        self.get_data();
                     }
                 }
                 impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::AsBorrow for Reactive<Name, Data> {

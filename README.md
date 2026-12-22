@@ -209,6 +209,41 @@ assert_eq!(draft.pages, 16);
 
 Each sync overwrites every field in one direction; there is no per-field merging, so sync a direction as a whole. `sync_from` batches its writes with `run_action`, so effects observe one consistent state and flush exactly once per sync instead of once per field; `sync_to` only reads signals, so it notifies nothing. Like the conversion, syncing only reads and writes existing signals and adds nothing to the graph, and a nested reactive field syncs as a shared handle rather than a copy.
 
+### Observing every field
+
+`observe_all` performs a tracked read of every field's signal. Inside an effect, one call subscribes it to the entire object, which is how you save or sync whole objects whenever any field changes — paired with `sync_to`, the `Into` conversion, or your own persistence code. No field bounds are needed: unlike the conversion and the sync, observation only reads.
+
+```rust
+use rsconnect::{effect, Observe};
+use rsconnect_macros::reactive;
+
+#[reactive(report)]
+struct Report {
+    title: String,
+    pages: u32,
+}
+
+let mut report = report::Reactive::new(Report {
+    title: "Q3 Results".to_string(),
+    pages: 12,
+});
+
+// An effect that saves the whole object on every change:
+effect({
+    let report = report.clone();
+    move || {
+        report.observe_all(); // subscribe to every field
+        println!("saved {} ({} pages)", *report.get_title(), *report.get_pages());
+    }
+});
+// LOGS: saved Q3 Results (12 pages)
+
+report.change_pages(|pages| *pages = 14);
+// LOGS: saved Q3 Results (14 pages)
+```
+
+Observation covers one object instance and its own fields. A nested reactive field is observed as a handle: swapping the nested object re-runs the effect, but changes inside the nested object do not reach it through the parent's observation.
+
 ### Derived values: `#[reactive_derived]`
 
 A trait with default method bodies describes how a reactive object's derived values are computed. Each method becomes a memo: evaluated lazily, recomputed when its dependencies change, and propagated only when the result actually changes. The macro generates a `get_<method>()` accessor for every method, returning a borrowed view (`ComputedRef`) that dereferences to the value:
@@ -612,6 +647,7 @@ What the macro generates for a struct `Foo`:
 - `get_mut_<field>(&self) -> ReactiveBorrowGuard<T>` for every field. On a nested reactive field, `into_borrow` yields the nested object's borrow type, whose change methods mutate its own fields directly (see Composing reactive structs).
 - `Into<Foo> for &Foo`: a shallow clone into the plain struct form, reading each field out of its signal. Field types must be `Clone`; a nested reactive field clones as a handle and stays shared with the original (see Cloning into an inert struct).
 - `InertSync<Foo> for Reactive`: two-way field syncing with the plain struct form. `sync_from(&mut self, &Foo)` writes each inert field value into its signal; `sync_to(&self, &mut Foo)` reads each value back out. Same `Clone` bounds and where-clause carry-through as the `Into` conversion (see Syncing with an inert struct).
+- `Observe for Reactive`: `observe_all(&self)` performs a tracked read of every field's signal, so the active effect subscribes to the whole object. No field bounds required (see Observing every field).
 - `Clone` (just a reference count increment over shared state), `downgrade`/`upgrade` for weak handles, and an implementation of `ReactiveSource`.
 - A `Drop` implementation that disposes the object's scope, removing its nodes from the graph.
 

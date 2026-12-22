@@ -668,3 +668,49 @@ mod ex_report_sync {
         assert_eq!(draft.pages, 16);
     }
 }
+
+mod ex_report_observe {
+    use rsconnect::{Observe, effect};
+    use rsconnect_macros::reactive;
+
+    #[reactive(report)]
+    struct Report {
+        title: String,
+        pages: u32,
+    }
+
+    #[test]
+    fn observe_every_field() {
+        let mut report = report::Reactive::new(Report {
+            title: "Q3 Results".to_string(),
+            pages: 12,
+        });
+
+        let saved = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let handle = effect({
+            let report = report.clone();
+            let saved = saved.clone();
+            move || {
+                report.observe_all(); // subscribe to every field
+                saved.borrow_mut().push(format!(
+                    "{} ({} pages)",
+                    *report.get_title(),
+                    *report.get_pages()
+                ));
+            }
+        });
+
+        report.change_pages(|pages| *pages = 14);
+
+        assert_eq!(
+            *saved.borrow(),
+            vec![
+                "Q3 Results (12 pages)".to_string(),
+                "Q3 Results (14 pages)".to_string()
+            ]
+        );
+
+        handle.dispose();
+        drop(report);
+    }
+}
