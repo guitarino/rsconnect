@@ -59,6 +59,7 @@ drop(b); // disposes the object's scope; graph returns to baseline
 - Argument: module ident, then zero or more derived module paths (comma-separated, no trailing comma). Path forms: `path`, `path -> <Generics>`.
 - Generates, next to the struct:
   - `mod module_name` with private `ReactiveData` (one `rsconnect::Signal<T>` per field + owned `rsconnect::Scope`; `Drop` disposes it), public `Reactive` (holds `Rc<ReactiveData>`; `Clone` is a reference-count increment only, `downgrade() -> ReactiveWeak`, `Drop`-safe moves, `Box`-stable) and `ReactiveWeak` (`upgrade() -> Option<Reactive>`). Implements `rsconnect::ReactiveSource`.
+  - Inside `mod module_name`: `Into<YourStruct> for &Reactive` (`(&x).into()`), a shallow clone into the inert struct: each field value is read out of its signal and cloned, so every field type must be `Clone`; the struct's own where-clause predicates merge into the impl's where clause. Nested reactive fields clone as handles, shared with the original.
   - On `Reactive`: `new(init: YourStruct) -> Self`; per field `get_<field>(&self) -> SignalReadGuard<'_, T>`, `change_<field>(&mut self, F: Fn(&mut T)) -> &mut Self` (chainable), and `get_mut_<field>(&self) -> ReactiveBorrowGuard<T>` (`.into_borrow()` gives the nested object's borrow type for direct nested-field mutation when the field is itself a reactive struct); per wired derived path `derived_<last_segment>(&self) -> &path::Struct<...>`; construction wires derived structs after the reactive object.
 - Accessor visibility equals field visibility: make fields `pub` for cross-module access.
 - Struct generics are carried through everything generated.
@@ -121,3 +122,4 @@ Introspection: `count() -> (usize, usize)` ((nodes, links); assert baseline afte
 11. Generic structs/traits need generics restated on the attributes (`-> <...>` forms); see the repo's integration tests for full forms.
 12. Handles never cross threads (`!Send + !Sync`); rebuild reactive state per thread.
 13. Avoid `super::` in attribute paths (`#[reactive]` derived paths and `#[reactive_derived]` reactive paths): generated code lives inside a new module, so `super::` resolves there rather than at the attribute site. Use plain or `crate::` paths.
+14. `(&x).into()` shallow-clones into the inert struct: field values copy out at conversion time (each field type must be `Clone`), later changes stay out, and a nested reactive field stays a shared handle on both sides.

@@ -60,6 +60,7 @@ mod context;
 mod dispose;
 mod effect;
 mod future;
+mod inert;
 mod reactive_borrow;
 mod reactive_source;
 mod readable;
@@ -76,6 +77,7 @@ pub use effect::{
     on_cleanup, run_action, start_batch, trigger, untrack,
 };
 pub use future::{Resource, ScopedFuture, ScopedTask, resource, scoped_future};
+pub use inert::TypeIdentity;
 pub use reactive_borrow::{AsBorrow, ReactiveBorrowGuard, ReactiveUnsafeInner};
 pub use reactive_source::ReactiveSource;
 pub use readable::Readable;

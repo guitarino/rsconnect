@@ -296,7 +296,6 @@ mod ex_effect_cleanup {
         let log = Rc::new(RefCell::new(Vec::new()));
 
         let handle = effect({
-            let a = a;
             let log = log.clone();
             move || {
                 let value = a.get();
@@ -403,7 +402,6 @@ mod ex_nolan {
         let log = Rc::new(RefCell::new(Vec::new()));
 
         effect({
-            let nolan_films = nolan_films;
             let log = log.clone();
             move || {
                 log.borrow_mut()
@@ -449,7 +447,6 @@ mod ex_family_tax {
         });
 
         effect({
-            let total_tax = total_tax;
             let log = log.clone();
             move || {
                 let value = total_tax.get(); // the memo logs while this runs
@@ -505,8 +502,6 @@ mod ex_untrack {
         let log = Rc::new(RefCell::new(Vec::new()));
 
         effect({
-            let first_name = first_name;
-            let last_name = last_name;
             let log = log.clone();
             move || {
                 let first = untrack(|| first_name.get());

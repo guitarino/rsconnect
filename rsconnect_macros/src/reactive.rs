@@ -21,6 +21,8 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
     let mut wrapper_change_methods: Vec<ImplItemFn> = vec![];
     let mut wrapper_get_mut_methods: Vec<ImplItemFn> = vec![];
     let mut reactive_borrow_change_methods: Vec<ImplItemFn> = vec![];
+    let mut into_field_inits: Vec<TokenStream> = vec![];
+    let mut field_types: Vec<&syn::Type> = vec![];
 
     for field in &item_struct.fields {
         let struct_ident = field
@@ -79,6 +81,10 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
                 self
             }
         });
+        into_field_inits.push(quote! {
+            #struct_ident: self.#get_method_ident().clone()
+        });
+        field_types.push(ty);
     }
 
     let mut derived_fields: Vec<Field> = vec![];
@@ -120,6 +126,9 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
             }
         });
     }
+
+    let into_where_clause =
+        into_where_clause(item_struct.generics.where_clause.as_ref(), &field_types);
 
     Ok(quote! {
         #item_struct
@@ -186,6 +195,13 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
                     ReactiveWeak::upgrade(weak)
                 }
             }
+            impl #struct_generics Into<#struct_name #passed_generics> for &Reactive #passed_generics #into_where_clause {
+                fn into(self) -> #struct_name #passed_generics {
+                    #struct_name {
+                        #(#into_field_inits),*
+                    }
+                }
+            }
             impl #struct_generics rsconnect::AsBorrow for Reactive #passed_generics #where_clause {
                 type Borrow = ReactiveBorrow #passed_generics;
                 fn as_borrow(inner: rsconnect::Signal<Self>) -> Self::Borrow {
@@ -221,11 +237,33 @@ pub(crate) fn reactive(attr: ReactiveAttr, item_struct: ItemStruct) -> Result<To
     })
 }
 
+fn into_where_clause(
+    struct_where_clause: Option<&syn::WhereClause>,
+    field_types: &[&syn::Type],
+) -> TokenStream {
+    let mut predicates: Vec<TokenStream> = vec![];
+    if let Some(where_clause) = struct_where_clause {
+        for predicate in &where_clause.predicates {
+            predicates.push(quote! { #predicate });
+        }
+    }
+    for ty in field_types {
+        predicates.push(quote! {
+            for<'__> <#ty as rsconnect::TypeIdentity<'__>>::This: Clone
+        });
+    }
+    if predicates.is_empty() {
+        quote! {}
+    } else {
+        quote! { where #(#predicates),* }
+    }
+}
+
 #[cfg(test)]
 mod reactive_macro_tests {
     use super::*;
     use pretty_assertions::assert_eq;
-    use quote::quote;
+    use quote::{ToTokens, quote};
     use syn::parse_quote;
 
     fn canonical_items(source: &str) -> Vec<String> {
@@ -393,6 +431,25 @@ mod reactive_macro_tests {
                         ReactiveWeak::upgrade(weak)
                     }
                 }
+                impl<Name: AsRef<str> + 'static, Data: BusinessData> Into<Business<Name, Data>> for &Reactive<Name, Data> where
+                    for<'__> <f32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+                    for<'__> <u32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+                    for<'__> <f32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+                    for<'__> <u32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+                    for<'__> <Name as rsconnect::TypeIdentity<'__>>::This: Clone,
+                    for<'__> <Data as rsconnect::TypeIdentity<'__>>::This: Clone
+                {
+                    fn into(self) -> Business<Name, Data> {
+                        Business {
+                            item_price_dollar: self.get_item_price_dollar().clone(),
+                            items_sold: self.get_items_sold().clone(),
+                            item_cost_dollar: self.get_item_cost_dollar().clone(),
+                            items_produced: self.get_items_produced().clone(),
+                            name: self.get_name().clone(),
+                            data: self.get_data().clone()
+                        }
+                    }
+                }
                 impl<Name: AsRef<str> + 'static, Data: BusinessData> rsconnect::AsBorrow for Reactive<Name, Data> {
                     type Borrow = ReactiveBorrow<Name, Data>;
                     fn as_borrow(inner: rsconnect::Signal<Self>) -> Self::Borrow {
@@ -525,5 +582,65 @@ mod reactive_macro_tests {
         .to_string();
 
         assert_eq!(canonical_items(&result), canonical_items(&expected));
+    }
+
+    #[test]
+    fn reactive_struct_with_where_clause_merges_predicates_into_clone_impl() {
+        let attr = ReactiveAttr {
+            module_name: parse_quote!(sealed_doc),
+            derived_paths: vec![],
+        };
+
+        let doc_struct: ItemStruct = parse_quote! {
+            pub struct SealedDoc<T>
+            where
+                T: Seal + 'static
+            {
+                title: String,
+                seal: T,
+            }
+        };
+
+        let result = reactive(attr, doc_struct).unwrap().to_string();
+
+        // The generated `Into<SealedDoc<T>> for &Reactive<T>` impl merges the
+        // struct's own where-clause predicate with one Clone bound per field.
+        let expected_source = quote! {
+            impl<T> Into<SealedDoc<T>> for &Reactive<T>
+            where
+                T: Seal + 'static,
+                for<'__> <String as rsconnect::TypeIdentity<'__>>::This: Clone,
+                for<'__> <T as rsconnect::TypeIdentity<'__>>::This: Clone
+            {
+                fn into(self) -> SealedDoc<T> {
+                    SealedDoc {
+                        title: self.get_title().clone(),
+                        seal: self.get_seal().clone()
+                    }
+                }
+            }
+        }
+        .to_string();
+        let expected_into_impl = canonical_items(&expected_source);
+
+        let parsed = syn::parse_file(&result).expect("generated output is valid Rust");
+        let module = parsed
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Mod(item_mod) if item_mod.ident == "sealed_doc" => Some(item_mod),
+                _ => None,
+            })
+            .expect("generated module named sealed_doc");
+        let (_, module_items_src) = module.content.as_ref().expect("inline module");
+        let module_items: Vec<String> = module_items_src
+            .iter()
+            .map(|item| item.to_token_stream().to_string())
+            .collect();
+
+        assert!(
+            module_items.contains(&expected_into_impl[0]),
+            "generated module is missing the merged-where-clause Into impl"
+        );
     }
 }

@@ -180,6 +180,31 @@ mod business_file {
                 ReactiveWeak::upgrade(weak)
             }
         }
+
+        impl<Name: AsRef<str> + 'static, Data: BusinessData> Into<Business<Name, Data>>
+            for &Reactive<Name, Data>
+        where
+            for<'__> <f32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <u32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <f32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <u32 as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <Name as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <Data as rsconnect::TypeIdentity<'__>>::This: Clone,
+            for<'__> <business_metadata_file::business_metadata::Reactive as rsconnect::TypeIdentity<'__>>::This:
+                Clone,
+        {
+            fn into(self) -> Business<Name, Data> {
+                Business {
+                    item_price_dollar: self.get_item_price_dollar().clone(),
+                    items_sold: self.get_items_sold().clone(),
+                    item_cost_dollar: self.get_item_cost_dollar().clone(),
+                    items_produced: self.get_items_produced().clone(),
+                    name: self.get_name().clone(),
+                    data: self.get_data().clone(),
+                    metadata: self.get_metadata().clone(),
+                }
+            }
+        }
     }
 
     impl<Name: AsRef<str> + 'static, Data: BusinessData> business::Reactive<Name, Data> {
@@ -594,6 +619,7 @@ mod test {
     use super::business_file::*;
     use super::business_metadata_file::*;
 
+    #[derive(Clone)]
     struct AddressData {
         unit: i32,
         street: &'static str,
@@ -706,5 +732,29 @@ mod test {
 
         drop(b);
         assert_eq!(rsconnect::count(), baseline);
+    }
+
+    #[test]
+    fn cloning_into_inert() {
+        let mut b = business::Reactive::new(Business {
+            item_cost_dollar: 10.0,
+            item_price_dollar: 20.0,
+            items_produced: 10,
+            items_sold: 6,
+            name: "Squid Games".to_string(),
+            data: AddressData {
+                unit: 100,
+                street: "main st",
+            },
+            metadata: business_metadata::Reactive::new(BusinessMetadata { worker_count: 7 }),
+        });
+
+        b.change_item_cost_dollar(|val| {
+            *val = 11.0;
+        });
+
+        let b_inert: Business<String, AddressData> = (&b).into();
+
+        assert_eq!(b_inert.item_cost_dollar, 11.0)
     }
 }

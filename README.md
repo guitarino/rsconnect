@@ -142,6 +142,36 @@ person.change_grandchildren(|grandchildren| {
 
 `person::Reactive` is a cheap handle around shared state (`Rc` internally): cloning only increments a reference count, so every clone points to one object with no field copying. The handle survives `Box` and moves, and dropping the last reference disposes the object's scope and removes its nodes from the graph. Generated accessors carry your fields' visibility, so mark a field `pub` when other modules need to read or change it.
 
+### Cloning into an inert struct
+
+`Into` converts a reactive object back into its plain struct form, reading each field out of its signal. Reach for it when state has to leave the graph: a snapshot for code that knows nothing about signals, or values stored outside the reactive system.
+
+```rust
+use rsconnect_macros::reactive;
+
+#[reactive(report)]
+struct Report {
+    title: String,
+    pages: u32,
+}
+
+let mut report = report::Reactive::new(Report {
+    title: "Q3 Results".to_string(),
+    pages: 12,
+});
+
+report.change_pages(|pages| *pages = 14);
+
+let inert: Report = (&report).into();
+
+report.change_pages(|pages| *pages = 16);
+
+assert_eq!(inert.title, "Q3 Results");
+assert_eq!(inert.pages, 14); // the snapshot keeps its value
+```
+
+The inert struct keeps the values from conversion time; later changes stay out of it. Every field type must be `Clone`. A field that is itself a reactive struct clones as a handle instead, so both structs share one live nested object whose signals keep tracking.
+
 ### Derived values: `#[reactive_derived]`
 
 A trait with default method bodies describes how a reactive object's derived values are computed. Each method becomes a memo: evaluated lazily, recomputed when its dependencies change, and propagated only when the result actually changes. The macro generates a `get_<method>()` accessor for every method, returning a borrowed view (`ComputedRef`) that dereferences to the value:
@@ -543,6 +573,7 @@ What the macro generates for a struct `Foo`:
 - `Reactive::new(init: Foo) -> Reactive`, which constructs the object and its wired derived structs.
 - `get_<field>(&self) -> SignalReadGuard<'_, T>` and `change_<field>(&mut self, |&mut T|) -> &mut Self` for every field; the returned borrow lets further changes chain. Accessor visibility follows the field's visibility.
 - `get_mut_<field>(&self) -> ReactiveBorrowGuard<T>` for every field. On a nested reactive field, `into_borrow` yields the nested object's borrow type, whose change methods mutate its own fields directly (see Composing reactive structs).
+- `Into<Foo> for &Foo`: a shallow clone into the plain struct form, reading each field out of its signal. Field types must be `Clone`; a nested reactive field clones as a handle and stays shared with the original (see Cloning into an inert struct).
 - `Clone` (just a reference count increment over shared state), `downgrade`/`upgrade` for weak handles, and an implementation of `ReactiveSource`.
 - A `Drop` implementation that disposes the object's scope, removing its nodes from the graph.
 
