@@ -211,7 +211,7 @@ Each sync overwrites every field in one direction; there is no per-field merging
 
 ### Observing every field
 
-`observe_all` performs a tracked read of every field's signal. Inside an effect it subscribes to the entire object without your code naming any field — useful for change counters, and for saving or syncing whole objects whenever any field changes, paired with `sync_to`, the `Into` conversion, or your own persistence code. No field bounds are needed: unlike the conversion and the sync, observation only reads.
+`observe_all` performs a tracked read of every field's signal. Inside an effect it subscribes to the entire object without your code naming any field. That makes it useful for change counters, and for saving or syncing whole objects whenever any field changes, paired with `sync_to`, the `Into` conversion, or your own persistence code. No field bounds are needed: unlike the conversion and the sync, observation only reads.
 
 ```rust
 use rsconnect::{effect, Observe};

@@ -1,7 +1,7 @@
 //! Two-way inert syncing: every `#[reactive]` struct gains
 //! `rsconnect::InertSync<Struct>` for its `Reactive`, carrying the same
-//! per-field `TypeIdentity: Clone` bounds — and the struct's own
-//! where-clause predicates — as the `Into<Struct> for &Reactive`
+//! per-field `TypeIdentity: Clone` bounds, plus the struct's own
+//! where-clause predicates, as the `Into<Struct> for &Reactive`
 //! conversion. `sync_from` pushes an inert object's field values into the
 //! signals; `sync_to` pulls the reactive object's field values out into an
 //! inert object. Both directions only read/write existing signals, so

@@ -1,7 +1,7 @@
 //! Whole-object observation: every `#[reactive]` struct gains
 //! `rsconnect::Observe`, whose `observe_all(&self)` performs a tracked read
 //! of every field's signal. Called inside an effect, it subscribes that
-//! effect to the entire object — the natural way to save or sync whole
+//! effect to the entire object, the natural way to save or sync whole
 //! objects whenever any field changes, often paired with `sync_to` or the
 //! `Into` conversion.
 
