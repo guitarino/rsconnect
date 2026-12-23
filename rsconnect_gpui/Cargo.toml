@@ -1,0 +1,35 @@
+[package]
+name = "rsconnect_gpui"
+version = "0.4.4"
+edition = "2024"
+description = "GPUI bindings for rsconnect: signals-based reactive state in GPUI apps"
+license = "MIT"
+repository = "https://github.com/guitarino/rsconnect"
+keywords = ["gpui", "reactive", "signals", "ui", "state"]
+# The workspace-root README documents the crates; point at it so the same
+# file ships with this package.
+readme = "../README.md"
+
+[dependencies]
+gpui = "0.3.0"
+rsconnect = { version = "0.4.4", path = "../rsconnect" }
+# Only compiled with `--features windowed-tests`; the feature set matches
+# gpui's README for desktop use, and wayland/x11 are inert on macOS/Windows.
+gpui_platform = { version = "0.3.0", optional = true, features = [
+    "font-kit",
+    "wayland",
+    "x11",
+] }
+
+[features]
+# Enables the windowed GUI test path (`tests/hello_world_windowed.rs`), which
+# pulls in gpui_platform's native backends and therefore their system
+# dependencies (xcb/xkbcommon/fontconfig on Linux, etc.). Opt-in so headless
+# environments, CI, and plain `cargo test` runs never need them.
+windowed-tests = ["dep:gpui_platform"]
+
+[dev-dependencies]
+# The headless GUI tests drive gpui's TestApp harness, which lives behind the
+# `test-support` feature. Listing gpui here as a dev-dependency unifies the
+# feature for `cargo test` only, so normal builds stay light.
+gpui = { version = "0.3.0", features = ["test-support"] }
