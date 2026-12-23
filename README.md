@@ -626,7 +626,13 @@ For async work outside resources, `scoped_future(future)` wraps a future so it b
 
 ### Threads
 
-Every handle (`Signal`, `Computed`, `Effect`, `Scope`, and macro-generated reactive objects) belongs to the thread that created it: none are `Send` or `Sync`. Each thread runs its own independent reactive graph, which is what lets the engine skip locks and reference counting. For work across threads, send plain data and rebuild the reactive state on the receiving thread.
+Every handle (`Signal`, `Computed`, `Effect`, `Scope`, and macro-generated reactive objects) belongs to the thread that created it: none are `Send` or `Sync`. Each thread runs its own independent reactive graph, which is what lets the engine skip locks and reference counting. A reactive object cannot be moved to another thread, so two threads cannot work on the same instance.
+
+One way of working across threads is to send plain data and rebuild the reactive state on the receiving thread. One thread owns the object and writes to it. On that thread, an effect calls `observe_all`, which fires whenever any field changes. When it fires, the effect converts the object to a plain struct with `Into` or `sync_to`. That struct holds ordinary values, so it can cross a channel. The other threads receive it, build their own reactive object from it with `Reactive::new`, and call `sync_from` to push each new snapshot into their local copy. Their effects then run against data that stays current.
+
+[`tests/12_thread_sync.rs`](rsconnect/tests/12_thread_sync.rs) shows this across three threads: a writer owns a scene and edits its list of objects, while a renderer and a collision checker each keep a local copy and run their own effects over it.
+
+One benefit of this approach is that you do not have to write the snapshot and sync code field by field. The macro generates the conversion and the sync from the struct's fields, and `observe_all` watches every one of them. A new field is included automatically, so the threading code stays correct as the object grows.
 
 ## API Documentation
 
