@@ -115,10 +115,56 @@ The reads inside the fetch closure become the resource's dependencies: change `u
 
 A resource belongs to an rsconnect scope and cancels when that scope is disposed. As written above it sits in the root scope and outlives the view; hold it in a `#[reactive]` struct field or an explicit scope you dispose on view release instead. [`resource.rs`](src/resource.rs) shows both patterns.
 
+## Side effects
+
+A render body can start side effects with `rsconnect::effect`. The effect tracks the signals it reads and re-runs when they change, without re-rendering the view. It belongs to the current render: the next re-render disposes it before the body runs again, so effects never accumulate.
+
+```rust
+use gpui::{div, prelude::*, Context, IntoElement, Window};
+use rsconnect::{effect, on_cleanup};
+use rsconnect_gpui::{ReactiveRender, ReactiveView};
+use rsconnect_macros::reactive;
+use std::rc::Rc;
+
+#[reactive(draft)]
+struct Draft {
+    text: String,
+}
+
+struct EditorView {
+    draft: draft::Reactive,
+    syncs: Rc<std::cell::Cell<usize>>,
+}
+
+impl ReactiveRender for EditorView {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<ReactiveView<Self>>,
+    ) -> impl IntoElement {
+        let syncs = Rc::clone(&self.syncs);
+        let draft = self.draft.clone();
+        effect(move || {
+            // Tracked: the effect re-runs whenever the draft text changes.
+            draft.get_text();
+            syncs.set(syncs.get() + 1);
+            on_cleanup(move || {
+                // Fires before each re-run and once when the effect is disposed.
+            });
+        });
+        div().child(self.draft.get_text().to_string())
+    }
+}
+```
+
+The effect runs immediately when the view first renders, then re-runs on its own dependencies. This is the counterpart of React's `useEffect`, with three differences worth knowing. Dependencies are inferred from the signals the effect reads instead of listed in an array, so a stale list cannot skip an update. Cleanup is registered with `rsconnect::on_cleanup` and fires before every re-run and on disposal, rather than being returned as a teardown function. And the effect runs as part of the render body, immediately, instead of after the commit.
+
+Each re-render replaces the previous effect, so an effect created in the body behaves like one scoped to that render. `rsconnect::on_cleanup` also works directly in the render body, firing when the binding is replaced by a later render or disposed at release; use it for anything the render attaches outside the graph, such as a platform listener.
+
 ## Opting out of tracking
 
 - **Per read:** wrap reads in `rsconnect::untrack` (or use `get_untracked`) so they do not subscribe the view.
-- **Per effect:** create a nested `rsconnect::effect` inside the render body for side effects; its dependencies re-run it without re-rendering the view.
+- **Per effect:** create a nested `rsconnect::effect` inside the render body for side effects; its dependencies re-run it without re-rendering the view. See [Side effects](#side-effects).
 - **Per view:** implement gpui's `Render` directly, skipping `ReactiveRender`, for a view with no reactive binding at all.
 
 ## Tests
