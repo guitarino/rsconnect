@@ -1,3 +1,3 @@
 [workspace]
-members = ["rsconnect", "rsconnect_macros"]
+members = ["rsconnect", "rsconnect_macros", "rsconnect_gpui"]
 resolver = "3"
