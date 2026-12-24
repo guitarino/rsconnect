@@ -70,7 +70,6 @@ fn subscription_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             })
             .map_err(|err: String| err)?;
 
-        // The first render read `mode` and `left`; `right` is not subscribed.
         state.change_right(|right| *right = "R2".to_string());
         if notified.get() != 0 {
             return Err(format!(
@@ -86,11 +85,9 @@ fn subscription_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             );
         }
 
-        // Flipping the mode re-renders; the new render reads `right` instead.
         state.change_mode(|mode| *mode = 1);
         force_frame(cx, &any_handle)?;
 
-        // `left` is no longer read, so it must no longer notify the view.
         let before = notified.get();
         state.change_left(|left| *left = "L3".to_string());
         if notified.get() != before {
@@ -100,7 +97,6 @@ fn subscription_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             ));
         }
 
-        // `right` is read now, so it must notify.
         state.change_right(|right| *right = "R3".to_string());
         if notified.get() <= before {
             return Err(
