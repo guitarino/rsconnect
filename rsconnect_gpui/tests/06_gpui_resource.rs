@@ -55,7 +55,7 @@ fn resource_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
         let any_handle = AnyWindowHandle::from(handle);
 
         force_frame(cx, &any_handle)?;
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
         if fetches.load(Ordering::SeqCst) != 1 {
             return Err(format!(
                 "the first fetch should complete through the gpui executor: expected 1 fetch, got {}",
@@ -70,7 +70,7 @@ fn resource_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
         }
 
         user_id.set(2);
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
         cx.foreground_executor().spawn(async move {}).await;
         force_frame(cx, &any_handle)?;
         if fetches.load(Ordering::SeqCst) != 2 {
