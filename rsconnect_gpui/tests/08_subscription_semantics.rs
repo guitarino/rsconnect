@@ -76,6 +76,8 @@ fn subscription_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             })
             .map_err(|err: String| err)?;
 
+        yield_to_platform(cx, Duration::from_millis(600)).await;
+
         state.change_right(|right| *right = "R2".to_string());
         if notified.get() != 0 {
             return Err(format!(
@@ -90,9 +92,12 @@ fn subscription_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
                 "the view did not subscribe to `left`, which the latest render read".to_string(),
             );
         }
+        force_frame(cx, &any_handle)?;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         state.change_mode(|mode| *mode = 1);
         force_frame(cx, &any_handle)?;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         let before = notified.get();
         state.change_left(|left| *left = "L3".to_string());
@@ -109,6 +114,7 @@ fn subscription_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
                 "the view did not subscribe to `right`, which the latest render read".to_string(),
             );
         }
+        force_frame(cx, &any_handle)?;
 
         yield_to_platform(cx, Duration::from_millis(600)).await;
         close_and_quit(cx, &handle)
