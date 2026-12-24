@@ -8,7 +8,7 @@ repository = "https://github.com/guitarino/rsconnect"
 keywords = ["gpui", "reactive", "signals", "ui", "state"]
 # The workspace-root README documents the crates; point at it so the same
 # file ships with this package.
-readme = "../README.md"
+readme = "README.md"
 
 [dependencies]
 gpui = "0.3.0"
@@ -22,10 +22,12 @@ gpui_platform = { version = "0.3.0", optional = true, features = [
 ] }
 
 [features]
-# Enables the windowed GUI test path (`tests/hello_world_windowed.rs`), which
-# pulls in gpui_platform's native backends and therefore their system
-# dependencies (xcb/xkbcommon/fontconfig on Linux, etc.). Opt-in so headless
-# environments, CI, and plain `cargo test` runs never need them.
+# Enables the windowed GUI test path: with this feature compiled in and
+# `RSCONNECT_GPUI_WINDOWED=1` set at run time, every GUI test in `tests/`
+# runs through a real gpui app (gpui_platform's native backends — xcb/
+# xkbcommon/fontconfig on Linux) instead of the headless TestApp harness.
+# Opt-in so headless environments, CI, and plain `cargo test` runs never
+# need them.
 windowed-tests = ["dep:gpui_platform"]
 
 [dev-dependencies]
@@ -33,3 +35,5 @@ windowed-tests = ["dep:gpui_platform"]
 # `test-support` feature. Listing gpui here as a dev-dependency unifies the
 # feature for `cargo test` only, so normal builds stay light.
 gpui = { version = "0.3.0", features = ["test-support"] }
+# Tests (and doc examples) that build `#[reactive]` state through the macros.
+rsconnect_macros = { version = "0.4.4", path = "../rsconnect_macros" }
