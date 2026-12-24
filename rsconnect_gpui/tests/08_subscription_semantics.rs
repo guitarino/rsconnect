@@ -1,7 +1,9 @@
 mod common;
 
 use common::{ScenarioFuture, close_and_quit, force_frame, yield_to_platform};
-use gpui::{AnyWindowHandle, AsyncApp, Context, Entity, Window, WindowOptions, div, prelude::*};
+use gpui::{
+    AnyWindowHandle, AsyncApp, Context, Entity, Window, WindowOptions, div, prelude::*, rgb,
+};
 use rsconnect_gpui::{ReactiveRender, ReactiveView};
 use rsconnect_macros::reactive;
 use std::cell::Cell;
@@ -30,7 +32,11 @@ impl ReactiveRender for ModeView {
         } else {
             self.state.get_right().to_string()
         };
-        div().child(text)
+        div()
+            .size_full()
+            .bg(rgb(0x1e1e1e))
+            .text_color(rgb(0xe0e0e0))
+            .child(text)
     }
 }
 
@@ -104,7 +110,7 @@ fn subscription_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             );
         }
 
-        yield_to_platform(cx, Duration::from_millis(300)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
         close_and_quit(cx, &handle)
     })
 }

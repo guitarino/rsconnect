@@ -68,6 +68,8 @@ fn lifecycle_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             ));
         }
 
+        yield_to_platform(cx, Duration::from_millis(600)).await;
+
         close_and_quit(cx, &handle)?;
 
         cx.update(|cx| {

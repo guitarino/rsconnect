@@ -1,7 +1,9 @@
 mod common;
 
 use common::{ScenarioFuture, close_and_quit, force_frame, yield_to_platform};
-use gpui::{AnyWindowHandle, AsyncApp, Context, Entity, Window, WindowOptions, div, prelude::*};
+use gpui::{
+    AnyWindowHandle, AsyncApp, Context, Entity, Window, WindowOptions, div, prelude::*, rgb,
+};
 use rsconnect::{effect, on_cleanup};
 use rsconnect_gpui::{ReactiveRender, ReactiveView};
 use rsconnect_macros::reactive;
@@ -44,7 +46,11 @@ impl ReactiveRender for NestedEffectsView {
         let body_cleanups = Rc::clone(&self.body_cleanups);
         on_cleanup(move || body_cleanups.set(body_cleanups.get() + 1));
 
-        div().child(self.state.get_label().to_string())
+        div()
+            .size_full()
+            .bg(rgb(0x1e1e1e))
+            .text_color(rgb(0xe0e0e0))
+            .child(self.state.get_label().to_string())
     }
 }
 
