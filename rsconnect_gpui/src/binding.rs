@@ -17,13 +17,15 @@
 //! [`EntityId`]. The binding owns:
 //!
 //! - An [`rsconnect::Effect`] whose context the wrapper enters on every render.
-//!   The effect's body notifies the view entity; its first run (the binding's
-//!   creation) is skipped because creating a binding is not a state change.
+//!   Each render replaces the previous effect, so nested effects created by a
+//!   render body are disposed with it and never accumulate. The effect's body
+//!   notifies the view entity; its first run is skipped because creating an
+//!   effect is not a state change.
 //! - A weak entity handle used as a liveness probe: once the view is gone, the
 //!   binding disposes itself instead of notifying a dead entity.
 //! - A gpui release listener ([`Context::on_release`](gpui::Context::on_release))
-//!   that disposes the effect and removes the registry entry when the view
-//!   entity is released, so the reactive graph returns to its baseline.
+//!   that disposes the current effect and removes the registry entry when the
+//!   view entity is released, so the reactive graph returns to its baseline.
 //!
 //! # Notification transport
 //!
@@ -62,8 +64,12 @@ use std::rc::Rc;
 struct Binding {
     /// The rsconnect effect whose tracking context the [`ReactiveRender`]
     /// wrapper enters on every render. Its body notifies the view when a
-    /// subscribed value changes.
+    /// subscribed value changes. Each render replaces it so nested effects
+    /// created by a render body never accumulate.
     effect: Effect,
+    /// Shared by every effect version of this binding, so a deferred
+    /// notification still reaches the entity after the effect was replaced.
+    state: Rc<NotifyState>,
     /// The gpui release listener registered for the view entity. Held for as
     /// long as the registry entry lives; dropping the entry unregisters it.
     _release: Subscription,
@@ -75,26 +81,27 @@ struct NotifyState {
     async_app: AsyncApp,
     weak: AnyWeakEntity,
     entity_id: EntityId,
-    /// Skip notification on the effect's first run: creating the binding is
-    /// not a state change, and notifying then would schedule a pointless frame.
-    fired: Cell<bool>,
 }
 
 thread_local! {
     static REGISTRY: RefCell<HashMap<EntityId, Binding>> = RefCell::new(HashMap::new());
 }
 
-/// Fetch the entity's binding effect, creating the binding on first use.
+/// Fetch the entity's binding effect for this render, creating the binding on
+/// first use and replacing the previous render's effect afterwards: disposing
+/// it tears down any nested effects the render body created, so they never
+/// accumulate across renders.
 ///
 /// Public to the crate so the [`ReactiveRender`](crate::view::ReactiveRender)
 /// wrapper can enter the binding's context directly, without routing the
 /// render body's opaque element type through a closure.
 pub(crate) fn binding_for<V: 'static>(cx: &mut Context<V>, entity_id: EntityId) -> Effect {
     if let Some(effect) = REGISTRY.with(|registry| {
-        registry
-            .borrow()
-            .get(&entity_id)
-            .map(|binding| binding.effect)
+        let mut registry = registry.borrow_mut();
+        let binding = registry.get_mut(&entity_id)?;
+        binding.effect.dispose();
+        binding.effect = notify_effect(&binding.state);
+        Some(binding.effect)
     }) {
         return effect;
     }
@@ -109,29 +116,25 @@ fn create_binding<V: 'static>(cx: &mut Context<V>, entity_id: EntityId) -> Effec
         async_app: cx.to_async(),
         weak: AnyWeakEntity::from(cx.weak_entity()),
         entity_id,
-        fired: Cell::new(false),
     });
 
-    let effect_state = Rc::clone(&state);
-    let effect = rsconnect::effect(move || {
-        if effect_state.fired.get() {
-            deliver(&effect_state);
-        } else {
-            effect_state.fired.set(true);
-        }
-    });
+    let effect = notify_effect(&state);
 
     // Deterministic cleanup: when the view entity is released, dispose the
-    // effect and drop the registry entry so the graph returns to baseline.
+    // current effect and drop the registry entry so the graph returns to
+    // baseline. The lookup matters because renders replace the effect while
+    // the entry lives.
     let release = cx.on_release(move |_this: &mut V, _cx: &mut gpui::App| {
-        effect.dispose();
         REGISTRY.with(|registry| {
-            registry.borrow_mut().remove(&entity_id);
+            if let Some(binding) = registry.borrow_mut().remove(&entity_id) {
+                binding.effect.dispose();
+            }
         });
     });
 
     let binding = Binding {
         effect,
+        state,
         _release: release,
     };
     // `Effect` is `Copy`: take the handle before the binding moves into the registry.
@@ -140,6 +143,21 @@ fn create_binding<V: 'static>(cx: &mut Context<V>, entity_id: EntityId) -> Effec
         registry.borrow_mut().insert(entity_id, binding);
     });
     effect
+}
+
+/// Build the notify effect for one render: its body delivers the first change
+/// it sees and skips its own creation run, because creating an effect is not a
+/// state change.
+fn notify_effect(state: &Rc<NotifyState>) -> Effect {
+    let state = Rc::clone(state);
+    let fired = Cell::new(false);
+    rsconnect::effect(move || {
+        if fired.get() {
+            deliver(&state);
+        } else {
+            fired.set(true);
+        }
+    })
 }
 
 /// Notify the view of a change: synchronously when the app is free, deferred
