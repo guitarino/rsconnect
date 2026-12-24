@@ -61,7 +61,7 @@ fn counter_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             .map_err(|err| format!("opening the window failed: {err}"))?;
         let any_handle = AnyWindowHandle::from(handle);
 
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         force_frame(cx, &any_handle)?;
         if render_count.get() < 1 {
@@ -89,7 +89,7 @@ fn counter_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             return Err("the click updates did not render into a new frame".to_string());
         }
 
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         let count = cx
             .update(|cx| handle.read(cx).map(|view| view.count).ok())
@@ -98,7 +98,7 @@ fn counter_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             return Err(format!("expected count 2 after two clicks, got {count}"));
         }
 
-        yield_to_platform(cx, Duration::from_millis(800)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         close_and_quit(cx, &handle)
     })

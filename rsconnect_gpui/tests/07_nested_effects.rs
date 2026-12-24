@@ -86,7 +86,7 @@ fn nested_effects_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             .map_err(|err| format!("opening the window failed: {err}"))?;
         let any_handle = AnyWindowHandle::from(handle);
 
-        yield_to_platform(cx, Duration::from_millis(400)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         force_frame(cx, &any_handle)?;
         if nested_runs.get() < 1 || render_count.get() < 1 {

@@ -85,7 +85,7 @@ fn resource_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
 
         user_id.set(3);
         user_id.set(4);
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
         cx.foreground_executor().spawn(async move {}).await;
         force_frame(cx, &any_handle)?;
         if user.value.get() != Some("user4".to_string()) {

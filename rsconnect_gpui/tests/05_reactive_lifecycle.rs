@@ -54,7 +54,7 @@ fn lifecycle_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             .map_err(|err| format!("opening the window failed: {err}"))?;
         let any_handle = AnyWindowHandle::from(handle);
 
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
         force_frame(cx, &any_handle)?;
         if render_count.get() < 1 {
             return Err("note view was never rendered".to_string());

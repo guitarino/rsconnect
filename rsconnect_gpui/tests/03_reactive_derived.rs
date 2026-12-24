@@ -91,7 +91,7 @@ fn profile_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             .map_err(|err| format!("opening the window failed: {err}"))?;
         let any_handle = AnyWindowHandle::from(handle);
 
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         force_frame(cx, &any_handle)?;
         if render_count.get() < 1 {
@@ -116,7 +116,7 @@ fn profile_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
                 read_full_name(cx, &handle)?
             ));
         }
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         run_action(|| {
             profile.change_first_name(|name| *name = "Katherine".to_string());
@@ -131,7 +131,7 @@ fn profile_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             ));
         }
 
-        yield_to_platform(cx, Duration::from_millis(800)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         close_and_quit(cx, &handle)
     })

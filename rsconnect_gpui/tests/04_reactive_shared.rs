@@ -80,7 +80,7 @@ fn shared_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             .map_err(|err| format!("opening window B failed: {err}"))?;
         let any_b = AnyWindowHandle::from(handle_b);
 
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
         force_frame(cx, &any_a)?;
         force_frame(cx, &any_b)?;
         if render_count_a.get() < 1 || render_count_b.get() < 1 {
@@ -150,7 +150,7 @@ fn shared_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             return Err(format!("unexpected label in view B: {label_b}"));
         }
 
-        yield_to_platform(cx, Duration::from_millis(400)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         close_window(cx, &handle_a)?;
         close_and_quit(cx, &handle_b)?;

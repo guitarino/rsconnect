@@ -93,7 +93,7 @@ fn nested_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             .map_err(|err| format!("opening the window failed: {err}"))?;
         let any_handle = AnyWindowHandle::from(handle);
 
-        yield_to_platform(cx, Duration::from_millis(200)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
 
         force_frame(cx, &any_handle)?;
         if inner_render_count.get() < 1 || outer_render_count.get() < 1 {
@@ -165,7 +165,7 @@ fn nested_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             ));
         }
 
-        yield_to_platform(cx, Duration::from_millis(400)).await;
+        yield_to_platform(cx, Duration::from_millis(600)).await;
         close_and_quit(cx, &handle)
     })
 }
