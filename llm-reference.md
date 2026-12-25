@@ -5,6 +5,7 @@ Use `rsconnect` to write business logic declaratively, especially for interactiv
 ## Facts
 
 - Crates: `rsconnect` (primitives: signals, computeds, effects, scopes, context, async resources) and `rsconnect_macros` (proc macros). Generated code references `rsconnect::*`, so both must be dependencies.
+- GPUI bindings: `rsconnect_gpui` wires rsconnect state into gpui views (render bodies subscribe automatically, no manual notify); its own reference lives at [`rsconnect_gpui/llm-reference.md`](rsconnect_gpui/llm-reference.md).
 - Engine: wraps `samara-signals` (push-pull propagation, glitch-free updates, memo equality short-circuiting). No samara type appears in rsconnect's public API; the wrapper is swappable.
 - Single-threaded: every handle is `!Send + !Sync`; each thread has its own independent graph. Misuse (use-after-dispose, borrow conflicts, dependency cycles) panics with explicit messages in debug and release.
 - Effects notify synchronously by default; `run_action` batches (depth-counted, only outermost flushes).
