@@ -1,6 +1,6 @@
 # rsconnect_gpui
 
-GPUI bindings for [`rsconnect`](../README.md)'s signals-based reactive state: implement `ReactiveRender` on a view type, and every signal, computed, or reactive struct read inside its render body subscribes the view. When those values change, the view redraws itself. There's no need for manual `cx.notify()` calls.
+GPUI bindings for [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s signals-based reactive state: implement `ReactiveRender` on a view type, and every signal, computed, or reactive struct read inside its render body subscribes the view. When those values change, the view redraws itself. There's no need for manual `cx.notify()` calls.
 
 ```rust
 use gpui::{div, prelude::*, Context, Window};
@@ -37,7 +37,7 @@ impl ReactiveRender for CounterView {
 }
 ```
 
-The view holds the macro-generated handle as a field. The view needs to be wrapped into [`ReactiveView`](src/view.rs) to be used as a normal GPUI view:
+The view holds the macro-generated handle as a field. The view needs to be wrapped into [`ReactiveView`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/view.rs) to be used as a normal GPUI view:
 
 ```rust
 fn setup(cx: &mut gpui::App) {
@@ -47,7 +47,7 @@ fn setup(cx: &mut gpui::App) {
 }
 ```
 
-Hand the resulting `Entity<ReactiveView<V>>` to gpui like any other view. [`ReactiveView<V>`](src/view.rs) derefs to your view type, so field access in listener callbacks and in `handle.read` results works directly. Dependencies are re-collected on every render: a branch that stops reading a value stops depending on it, so conditional UI subscribes to exactly what it displays.
+Hand the resulting `Entity<ReactiveView<V>>` to gpui like any other view. [`ReactiveView<V>`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/view.rs) derefs to your view type, so field access in listener callbacks and in `handle.read` results works directly. Dependencies are re-collected on every render: a branch that stops reading a value stops depending on it, so conditional UI subscribes to exactly what it displays.
 
 ## State patterns
 
@@ -57,11 +57,11 @@ Hand the resulting `Entity<ReactiveView<V>>` to gpui like any other view. [`Reac
 - **State shared across views:** create one reactive object and clone its handle into every view that renders it. Every subscribed view redraws when the value changes.
 - **Window-scoped state:** hold the reactive object in the window's root view; it lives and dies with the window.
 - **App-wide state:** a gpui `Global` holding a reactive handle works because both systems are single-threaded.
-- **Async state:** [`gpui_resource`](src/resource.rs) drives rsconnect's `resource` from gpui's foreground executor; its `value` and `loading` signals re-render views as results arrive.
+- **Async state:** [`gpui_resource`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/resource.rs) drives rsconnect's `resource` from gpui's foreground executor; its `value` and `loading` signals re-render views as results arrive.
 
 ## Async resources
 
-[`gpui_resource`](src/resource.rs) runs an async fetch on gpui's foreground executor, the main thread where the reactive graph lives, and wires it into rsconnect's `resource`:
+[`gpui_resource`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/resource.rs) runs an async fetch on gpui's foreground executor, the main thread where the reactive graph lives, and wires it into rsconnect's `resource`:
 
 ```rust
 use gpui::{div, prelude::*, Context, ForegroundExecutor, Window};
@@ -113,7 +113,7 @@ impl ReactiveRender for UserCard {
 
 The reads inside the fetch closure become the resource's dependencies: change `user_id` and the in-flight fetch is cancelled and refetched. While a refetch runs, `value` keeps its previous result and `loading` is true; reading either inside a render body redraws the view when they change. Errors are not modeled: make the output a `Result` when a fetch can fail.
 
-A resource belongs to an rsconnect scope and cancels when that scope is disposed. As written above it sits in the root scope and outlives the view; hold it in a `#[reactive]` struct field or an explicit scope you dispose on view release instead. [`resource.rs`](src/resource.rs) shows both patterns.
+A resource belongs to an rsconnect scope and cancels when that scope is disposed. As written above it sits in the root scope and outlives the view; hold it in a `#[reactive]` struct field or an explicit scope you dispose on view release instead. [`resource.rs`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/resource.rs) shows both patterns.
 
 ## Side effects
 
@@ -169,11 +169,11 @@ Each re-render replaces the previous effect, so an effect created in the body be
 
 ## Tests
 
-The integration tests in [`tests/`](tests) run under two bootstraps:
+The integration tests in [`tests/`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/tests) run under two bootstraps:
 
 - **Headless (default):** `cargo test` runs scenarios under gpui's `TestApp`, the real app, window, layout, and draw pipeline with no display required.
 - **Windowed (opt-in):** `cargo test --features windowed-tests` with `RSCONNECT_GPUI_WINDOWED=1` runs them in real windows through gpui's native backend. Both gates are required so plain `cargo test` never touches native code.
 
 ## Documentation
 
-The crate docs generated from [`src/lib.rs`](src/lib.rs) cover every public item, subscription behavior, and the threading model; `cargo doc -p rsconnect_gpui --open` builds them. This crate is part of the [`rsconnect`](../README.md) workspace.
+The crate docs generated from [`src/lib.rs`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/lib.rs) cover every public item, subscription behavior, and the threading model; `cargo doc -p rsconnect_gpui --open` builds them. This crate is part of the [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md) workspace.

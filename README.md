@@ -1,6 +1,6 @@
 # rsconnect
 
-`rsconnect` brings **fine-grained, signals-based reactive state** to Rust. The workspace ships three crates: `rsconnect`, a wrapper around the [samara-signals](https://github.com/wuzekang/samara) engine; `rsconnect_macros`, the attribute macros that turn plain structs and traits into reactive structures; and `rsconnect_gpui`, which binds that state to [GPUI](https://github.com/zed-industries/gpui) views (see its [README](rsconnect_gpui/README.md)).
+`rsconnect` brings **fine-grained, signals-based reactive state** to Rust. The workspace ships three crates: `rsconnect`, a wrapper around the [samara-signals](https://github.com/wuzekang/samara) engine; `rsconnect_macros`, the attribute macros that turn plain structs and traits into reactive structures; and `rsconnect_gpui`, which binds that state to [GPUI](https://github.com/zed-industries/gpui) views (see its [README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md)).
 
 ```rust
 use rsconnect_macros::{reactive, reactive_derived};
@@ -57,7 +57,7 @@ run_action(|| {
 
 ### Integrations with UI libraries
 
-`rsconnect` also provides and maintains integration between our reactive signals / structs and [GPUI](https://github.com/zed-industries/gpui) framework. See the dedicated [README](rsconnect_gpui/README.md) for that.
+`rsconnect` also provides and maintains integration between our reactive signals / structs and [GPUI](https://github.com/zed-industries/gpui) framework. See the dedicated [README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md) for that.
 
 ## Use reactive structures for your state!
 
@@ -635,7 +635,7 @@ Every handle (`Signal`, `Computed`, `Effect`, `Scope`, and macro-generated react
 
 One way of working across threads is to send plain data and rebuild the reactive state on the receiving thread. One thread owns the object and writes to it. On that thread, an effect calls `observe_all`, which fires whenever any field changes. When it fires, the effect converts the object to a plain struct with `Into` or `sync_to`. That struct holds ordinary values, so it can cross a channel. The other threads receive it, build their own reactive object from it with `Reactive::new`, and call `sync_from` to push each new snapshot into their local copy. Their effects then run against data that stays current.
 
-[`tests/12_thread_sync.rs`](rsconnect/tests/12_thread_sync.rs) shows this across three threads: a writer owns a scene and edits its list of objects, while a renderer and a collision checker each keep a local copy and run their own effects over it.
+[`tests/12_thread_sync.rs`](https://github.com/guitarino/rsconnect/tree/main/rsconnect/tests/12_thread_sync.rs) shows this across three threads: a writer owns a scene and edits its list of objects, while a renderer and a collision checker each keep a local copy and run their own effects over it.
 
 One benefit of this approach is that you do not have to write the snapshot and sync code field by field. The macro generates the conversion and the sync from the struct's fields, and `observe_all` watches every one of them. A new field is included automatically, so the threading code stays correct as the object grows.
 

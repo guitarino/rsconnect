@@ -4607,7 +4607,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "assert_no_alloc",
  "futures",
@@ -4617,7 +4617,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect_gpui"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "gpui",
  "gpui_platform",
@@ -4627,7 +4627,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect_macros"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "pretty_assertions",
  "proc-macro2",

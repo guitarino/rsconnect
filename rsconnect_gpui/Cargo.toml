@@ -1,6 +1,6 @@
 [package]
 name = "rsconnect_gpui"
-version = "0.4.4"
+version = "0.4.5"
 edition = "2024"
 description = "GPUI bindings for rsconnect: signals-based reactive state in GPUI apps"
 license = "MIT"
@@ -12,7 +12,7 @@ readme = "README.md"
 
 [dependencies]
 gpui = "0.3.0"
-rsconnect = { version = "0.4.4", path = "../rsconnect" }
+rsconnect = { version = "0.4.5", path = "../rsconnect" }
 # Only compiled with `--features windowed-tests`; the feature set matches
 # gpui's README for desktop use, and wayland/x11 are inert on macOS/Windows.
 gpui_platform = { version = "0.3.0", optional = true, features = [
@@ -36,4 +36,4 @@ windowed-tests = ["dep:gpui_platform"]
 # feature for `cargo test` only, so normal builds stay light.
 gpui = { version = "0.3.0", features = ["test-support"] }
 # Tests (and doc examples) that build `#[reactive]` state through the macros.
-rsconnect_macros = { version = "0.4.4", path = "../rsconnect_macros" }
+rsconnect_macros = { version = "0.4.5", path = "../rsconnect_macros" }
