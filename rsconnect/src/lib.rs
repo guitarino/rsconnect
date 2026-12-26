@@ -65,6 +65,7 @@ mod observe;
 mod reactive_borrow;
 mod reactive_source;
 mod readable;
+mod remote;
 mod scope;
 mod signal;
 mod types;
@@ -83,8 +84,11 @@ pub use observe::Observe;
 pub use reactive_borrow::{AsBorrow, ReactiveBorrowGuard, ReactiveUnsafeInner};
 pub use reactive_source::ReactiveSource;
 pub use readable::Readable;
+pub use remote::{Remote, add_remote, remove_remote};
 pub use scope::{Scope, cleanup, current_scope, root_scope, scope, scope_with, scoped};
-pub use signal::{Signal, SignalReadGuard, SignalUnsafeWriteGuard, SignalWriteGuard, signal};
+pub use signal::{
+    Signal, SignalReadGuard, SignalUnsafeWriteGuard, SignalWriteGuard, read_signal_by_key, signal,
+};
 pub use types::{LinkKey, Location, NodeKey};
 
 #[cfg(test)]

@@ -30,8 +30,9 @@ jobs:
       # Cache the compiled dependency graph, keyed on Cargo.lock.
       - uses: Swatinem/rust-cache@v2
 
-      # No system packages needed: the gpui GUI tests are headless (TestApp)
-      # unless the opt-in `windowed-tests` feature is enabled.
+      # No system packages needed: GUI tests are headless by default and only
+      # use native backends behind the opt-in `windowed-tests` feature, so plain
+      # CI never needs a display.
       - name: Format
         run: cargo fmt --all --check
 

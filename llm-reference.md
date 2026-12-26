@@ -6,6 +6,7 @@ Use `rsconnect` to write business logic declaratively, especially for interactiv
 
 - Crates: `rsconnect` (primitives: signals, computeds, effects, scopes, context, async resources) and `rsconnect_macros` (proc macros). Generated code references `rsconnect::*`, so both must be dependencies.
 - GPUI bindings: `rsconnect_gpui` wires rsconnect state into gpui views (render bodies subscribe automatically, no manual notify); its own reference lives at [`rsconnect_gpui/llm-reference.md`](rsconnect_gpui/llm-reference.md).
+- Remotes: `rsconnect::Remote` with `add_remote`/`remove_remote` bridges rsconnect state into another reactive library; `rsconnect_vizia` ships `VIZIA_REMOTE`, which mirrors signals/computeds into `vizia_reactive` signals so vizia effects subscribe (tracked reads forward, untracked do not; `run_action` batches both sides). Its own reference lives at [`rsconnect_vizia/llm-reference.md`](rsconnect_vizia/llm-reference.md).
 - Engine: wraps `samara-signals` (push-pull propagation, glitch-free updates, memo equality short-circuiting). No samara type appears in rsconnect's public API; the wrapper is swappable.
 - Single-threaded: every handle is `!Send + !Sync`; each thread has its own independent graph. Misuse (use-after-dispose, borrow conflicts, dependency cycles) panics with explicit messages in debug and release.
 - Effects notify synchronously by default; `run_action` batches (depth-counted, only outermost flushes).
@@ -109,6 +110,14 @@ Context: `provide_context<T: 'static>(T)` (one value per type in current scope; 
 Async: `resource(spawner: Fn(ScopedTask), func: Fn() -> Fut) -> Resource<T>` (Copy; closure runs synchronously per fetch; signals read inside become deps; dep change or scope disposal cancels the in-flight future and refetches; fields `value: Signal<Option<T>>`, `loading: Signal<bool>`; `value` keeps previous result while refetching; errors unmodeled, make `T` a `Result`). The spawner decides how the fetch future is driven: any single-threaded executor, or inline via `futures::executor::block_on` (wrap `resource` in a helper when the app uses one runtime). `scoped_future(future) -> ScopedFuture<F>`: future bound to the current scope (scope restored across `.await` points; cancels to `None` on scope disposal or enclosing-effect re-run); `ScopedTask` is the type-erased unit future handed to spawners. No built-in executor: drive futures from any runtime running local futures (e.g. `tokio::task::spawn_local`, `futures::executor::block_on`).
 
 Introspection: `count() -> (usize, usize)` ((nodes, links); assert baseline after drops to verify disposal), `serialize() -> String` (JSON graph; debug includes kinds + creation locations; needs the `serde` feature), `NodeKey`/`LinkKey` (opaque IDs, thread-local graph scope only; `LinkKey` has no default value), `Location` (debug creation location; unit in release), `ReactiveSource` (weak bridge: `downgrade()`/`from_weak()`; implemented by every generated `Reactive`; memos use weak handles so the graph never keeps an object alive).
+
+## Remotes
+
+Bridge rsconnect state into another reactive library. `add_remote(Remote)` registers one for the current thread; `remove_remote(Remote)` unregisters and tears down its mirrors immediately. While registered: signal/computed creation mirrors (`create_signal`), tracked reads forward so the remote's current effect subscribes (`read_signal`), disposal removes mirrors (`remove_signal`). Untracked reads (`peek`/`get_untracked`/`with_untracked`) do NOT forward. `untrack` and `run_action` chain through every remote; `run_action` batches both sides (flush once). `start_batch`/`end_batch` do not chain (use `run_action`/`batch`).
+
+`Remote` is a `const` struct of fn pointers (no captures; the remote lib keeps per-node state and teardown): `create_signal`/`read_signal`/`remove_signal: fn(NodeKey)`, `untrack`/`run_action: fn(&dyn Fn())`, `on_remote_cleanup: fn()`. Register before creating state (nodes created earlier are not mirrored). Thread-local: register per thread.
+
+`rsconnect_vizia::VIZIA_REMOTE` mirrors each node into a `vizia_reactive::Signal`; vizia effects reading rsconnect state via tracked reads subscribe and re-run on change. Reads by rsconnect-internal effects are gated out (never subscribe the surrounding vizia effect). See [`rsconnect_vizia/llm-reference.md`](rsconnect_vizia/llm-reference.md).
 
 ## Gotchas
 

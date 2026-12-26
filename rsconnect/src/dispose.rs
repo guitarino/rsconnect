@@ -65,6 +65,11 @@ impl Drop for ExitCleanup {
     }
 }
 
+/// Whether the thread-exit cleanup has started; see module docs.
+pub(crate) fn is_shutting_down() -> bool {
+    SHUTTING_DOWN.with(|flag| flag.get())
+}
+
 /// Registers the thread-exit cleanup for the current thread.
 ///
 /// Must guarantee that samara's `REACTIVE_SYSTEM` is initialized *before*

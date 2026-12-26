@@ -167,7 +167,7 @@ pub fn untrack<F, R>(f: F) -> R
 where
     F: FnOnce() -> R,
 {
-    samara_signals::untrack(f)
+    samara_signals::untrack(|| crate::remote::untrack_remotes(f))
 }
 
 /// Returns the effect that is currently tracking signal reads, if any.
@@ -223,8 +223,9 @@ pub fn on_cleanup<F: FnOnce() + 'static>(f: F) {
 }
 
 /// Begin a batch: notifications are deferred until [`end_batch`]. Batches
-/// are depth-counted; only the outermost one flushes. [`run_action`] is the
-/// preferred way to batch.
+/// are depth-counted; only the outermost one flushes. Manual batching does
+/// not chain to registered remotes (not every remote supports it); use
+/// [`run_action`] or [`batch`] for a transaction that batches both sides.
 ///
 /// Wraps [`samara_signals::start_batch`](https://github.com/wuzekang/samara).
 pub fn start_batch() {
@@ -232,7 +233,8 @@ pub fn start_batch() {
 }
 
 /// End the current batch, flushing deferred notifications if this is the
-/// outermost one.
+/// outermost one. Like [`start_batch`], this does not chain to remotes; use
+/// [`run_action`] or [`batch`] for a remote-aware transaction.
 ///
 /// Wraps [`samara_signals::end_batch`](https://github.com/wuzekang/samara).
 pub fn end_batch() {
@@ -245,8 +247,8 @@ pub fn end_batch() {
 /// only the outermost one flushes. The closure's return value passes
 /// through.
 ///
-/// Unlike [`run_action`], the batch depth is restored even if `f` panics.
-/// [`run_action`] remains the preferred way to batch in rsconnect.
+/// An alias for [`run_action`]: the two are the same function, batching
+/// rsconnect and chaining every registered remote so each side flushes once.
 ///
 /// Wraps [`samara_signals::batch`](https://github.com/wuzekang/samara).
 ///
@@ -271,7 +273,7 @@ pub fn batch<F, R>(f: F) -> R
 where
     F: FnOnce() -> R,
 {
-    samara_signals::batch(f)
+    run_action(f)
 }
 
 /// Run `f` inside a batch (an "action"): notifications triggered by
@@ -280,16 +282,18 @@ where
 /// depth-counted, so nested calls compose: only the outermost one flushes.
 /// The closure's return value passes through.
 ///
-/// Built on [`samara_signals::start_batch`](https://github.com/wuzekang/samara)
-/// and `end_batch`; prefer this over manual batching.
+/// Built on [`samara_signals::batch`](https://github.com/wuzekang/samara) and
+/// chained through every registered [`Remote`](crate::Remote), so remote
+/// systems defer their notifications too and flush once with a consistent
+/// state. [`batch`] is an alias. Prefer this over manual batching
+/// ([`start_batch`]/[`end_batch`]).
 ///
 /// # Panics
 ///
-/// If `f` panics, the batch is left open (`end_batch` never runs). This is
-/// deliberate: a panic mid-mutation already leaves the reactive graph in a
-/// dirty state (see samara's `signal_update` value swap), and the process
-/// is expected to crash rather than recover. Flushing effects against a
-/// corrupted graph during unwinding would only compound the damage.
+/// If `f` panics, samara unwinds the batch depth without flushing: a panic
+/// mid-mutation already leaves the reactive graph in a dirty state, and
+/// flushing effects against it would only compound the damage. The process
+/// is expected to crash rather than recover.
 ///
 /// # Examples
 ///
@@ -319,10 +323,10 @@ pub fn run_action<F, R>(f: F) -> R
 where
     F: FnOnce() -> R,
 {
-    start_batch();
-    let result = f();
-    end_batch();
-    result
+    // The rsconnect batch runs inside every remote's batch hook, so the
+    // remote systems defer their notifications until the rsconnect graph has
+    // fully flushed: effects on both sides run once, with a consistent state.
+    crate::remote::run_action_remotes(|| samara_signals::batch(f))
 }
 
 /// Returns the current counts of `(nodes, links)` in the reactive system.
