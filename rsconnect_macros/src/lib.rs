@@ -30,11 +30,12 @@
 //! }
 //! ```
 //!
-//! `Visionary` is an ordinary struct and `full_name` is an ordinary trait
-//! method. What changes is what happens around them: every field becomes
-//! reactive state, and `full_name` becomes a derived value that recomputes
-//! whenever `name` or `last_name` changes. Business logic stays declarative,
-//! and the reactive graph keeps it consistent.
+//! `Visionary` looks like an ordinary struct and `full_name` looks like an
+//! ordinary trait method. But what makes them special is that every field
+//! becomes reactive state, and `full_name` becomes a derived value that
+//! recomputes whenever `name` or `last_name` changes. This allows the
+//! business logic to stay declarative, and the reactive graph keeps it
+//! consistent.
 //!
 //! Reactivity pays off when something is watching. An effect re-runs whenever
 //! the values it reads change:

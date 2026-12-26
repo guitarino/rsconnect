@@ -1,6 +1,6 @@
 # rsconnect
 
-`rsconnect` brings **fine-grained, signals-based reactive state** to Rust. The workspace ships three crates: `rsconnect`, a wrapper around the [samara-signals](https://github.com/wuzekang/samara) engine; `rsconnect_macros`, the attribute macros that turn plain structs and traits into reactive structures; and `rsconnect_gpui`, which binds that state to [GPUI](https://github.com/zed-industries/gpui) views (see its [README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md)).
+`rsconnect` brings **fine-grained, signals-based reactive state** to Rust. The workspace ships these crates: `rsconnect`, a wrapper around the [samara signals](https://github.com/wuzekang/samara); `rsconnect_macros`, the attribute macros that turn plain structs and traits into reactive structures; and bindings for [GPUI](https://github.com/zed-industries/gpui) (`rsconnect_gpui` - see [README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md)) and [Vizia](https://github.com/vizia/vizia) (`rsconnect_vizia` - see [README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_vizia/README.md)).
 
 ```rust
 use rsconnect_macros::{reactive, reactive_derived};
@@ -27,7 +27,7 @@ println!("{} was a visionary", *visionary.get_full_name());
 // LOGS: Ada Lovelace was a visionary
 ```
 
-`Visionary` is an ordinary struct and `full_name` is an ordinary trait method. What changes is what happens around them: every field becomes reactive state, and `full_name` becomes a derived value that recomputes whenever `name` or `last_name` changes. Business logic stays declarative, and the reactive graph keeps it consistent.
+`Visionary` looks like an ordinary struct and `full_name` looks like an ordinary trait method. But what makes them special is that every field becomes reactive state, and `full_name` becomes a derived value that recomputes whenever `name` or `last_name` changes. This allows the business logic to stay declarative, and the reactive graph keeps it consistent.
 
 The main benefit of reactivity is that you can add effects that watch and react to the data. An effect re-runs whenever the values it reads change:
 
@@ -64,17 +64,17 @@ run_action(|| {
 
 ## Use reactive structures for your state!
 
-State management is one of the most diverse and contested areas of software development. Every sizable application ends up with shared state, derived values, and updates that must reach every dependent piece of logic in the right order. Done by hand, that wiring grows with the codebase: business logic gets tied to the concepts of whatever state tool holds it, quirks push the code toward workarounds, and the interface adds boilerplate on top of the domain you were actually hired to build.
+State management is one of the most diverse and contested areas of software development. Every sizable UI application ends up with shared state, derived values, and updates that must reach every dependent piece of logic in the right order. Done by hand, that wiring grows with the codebase: business logic gets tied to the concepts of the state management library, its quirks propagate throughout the codebase and its interface adds significant boilerplate on top of your code.
 
 `rsconnect`'s goal is to reduce these problems by:
 
-1.  Advocating for ordinary structs and traits: your state is a struct you define yourself, and your business logic is a trait body you write yourself. The macros generate the wiring between them.
+1.  Advocating for ordinary structs and traits. Your state and your business logic is a set of connected structs and traits you define yourself, decorated by our provided macros.
 
-2.  Staying unopinionated underneath: `rsconnect` wraps [samara-signals](https://github.com/wuzekang/samara) and defines every public type itself, so the engine never appears in your API and can be upgraded or replaced without touching downstream code.
+2.  Staying unopinionated. `rsconnect` uses [samara-signals](https://github.com/wuzekang/samara) under the hood, but its interface is independent and allows integration with other reactive systems (see [Remotes](#remotes-bridging-to-other-reactive-systems)).
 
-3.  Keeping the interface small and grounded in the language: signals, derived values, effects, scopes, and two attributes. The job is a clear, minimal surface plus recommendations on how to use it.
+3.  Keeping the interface small. Two attribute macros (`reactive` and `reactive_derived`) and one function (`effect`) is all you need for full-fledged reactivity. More tools are available for you but are not required.
 
-Fine-grained reactivity with automatic dependency tracking rewards splitting code into small, loosely dependent pieces of data and writing logic declaratively. In Rust that pairing has real room to pay off: samara brings a proven push-pull propagation algorithm to the language, with glitch-free updates, equality short-circuiting for derived values, and no garbage collector or per-node reference counting, yet domain logic still gets wired by hand far too often. Declare that profit follows from revenue and cost, or that a greeting follows from a name and an address, and the graph maintains the relationship for you. The stale-update and forgotten-invalidation bugs that hand-wiring invites disappear, because there is no manual update code to get wrong. That potential is the reason `rsconnect` exists, and reactive structs are the most convenient way to reach it.
+Fine-grained reactivity with automatic dependency tracking rewards splitting code into small, loosely dependent pieces of data and writing logic declaratively. In Rust that pairing has real room to pay off: `samara` brings a proven push-pull propagation algorithm to the language, with glitch-free updates, equality short-circuiting for derived values, and requires no garbage collector or per-node reference counting. `rsconnect` handles the creation of signals for you and allows you to just declare that profit follows from revenue and cost, or that a greeting follows from a name and an address.
 
 ## Installation
 

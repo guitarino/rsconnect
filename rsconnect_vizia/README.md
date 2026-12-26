@@ -1,6 +1,6 @@
 # rsconnect_vizia
 
-Vizia bindings for [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s signals-based reactive state: register `VIZIA_REMOTE` once, and every signal, computed, or reactive struct field you create is mirrored into [`vizia_reactive`](https://crates.io/crates/vizia_reactive). A vizia effect that reads rsconnect state through a tracked read subscribes to it and re-runs when the value changes.
+Vizia bindings for [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s signals-based reactive state: register `VIZIA_REMOTE` once, and every signal, computed, or reactive struct field you create is mirrored into [`vizia_reactive`](https://crates.io/crates/vizia_reactive). A vizia effect that reads `rsconnect` state subscribes to it and re-runs when the value changes.
 
 ```rust
 use rsconnect::{add_remote, run_action};
