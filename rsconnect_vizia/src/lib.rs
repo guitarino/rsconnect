@@ -1,4 +1,4 @@
-//! rsconnect bindings for the vizia reactive system: a [`Remote`] that
+//! rsconnect bindings for the vizia reactive system: a [`rsconnect::Remote`] that
 //! mirrors rsconnect signals and computeds into `vizia_reactive` signals.
 //!
 //! The remote keeps a thread-local map from rsconnect node keys to mirrored
