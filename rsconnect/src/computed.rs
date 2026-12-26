@@ -8,6 +8,7 @@
 //! creation involves no heap allocation. No `unsafe` is involved in this
 //! crate.
 
+use crate::remote::{create_signal, register_remote_cleanup, register_tracker};
 use crate::types::{Location, NodeKey};
 use std::ops::Deref;
 
@@ -22,12 +23,6 @@ pub struct Computed<T> {
     inner: samara_signals::Computed<T>,
 }
 
-impl<T> Computed<T> {
-    pub(crate) fn from_inner(inner: samara_signals::Computed<T>) -> Self {
-        Self { inner }
-    }
-}
-
 impl<T> Clone for Computed<T> {
     fn clone(&self) -> Self {
         *self
@@ -37,6 +32,18 @@ impl<T> Clone for Computed<T> {
 impl<T> Copy for Computed<T> {}
 
 impl<T: 'static> Computed<T> {
+    pub(crate) fn from_inner(inner: samara_signals::Computed<T>) -> Self {
+        let key = NodeKey::from_inner(inner.key());
+        // Tracked-read closure for `read_signal_by_key`: samara offers no
+        // key-based computed tracking, so the typed handle is captured here.
+        // Registered before `create_signal`: mirror effects run immediately
+        // and read back.
+        register_tracker(key, move || inner.track());
+        register_remote_cleanup(key);
+        create_signal(key);
+        Self { inner }
+    }
+
     /// Create a computed whose getter receives the previous value as
     /// `Option<T>` (`None` before the first evaluation), recording the
     /// caller's location as its creation location. The [`computed`] function
@@ -78,6 +85,7 @@ impl<T: 'static> Computed<T> {
     /// Wraps [`samara_signals::Computed::track`](https://github.com/wuzekang/samara).
     pub fn track(&self) {
         self.inner.track();
+        crate::remote::read_signal(self.key());
     }
 
     /// Track and borrow the current value; the returned [`ComputedRef`]
@@ -85,9 +93,12 @@ impl<T: 'static> Computed<T> {
     ///
     /// Wraps [`samara_signals::Computed::read`](https://github.com/wuzekang/samara).
     pub fn read(&self) -> ComputedRef<'_, T> {
-        ComputedRef {
+        let key = self.key();
+        let guard = ComputedRef {
             inner: self.inner.read(),
-        }
+        };
+        crate::remote::read_signal(key);
+        guard
     }
 
     /// Read the current value without subscribing to it; refreshes lazily
@@ -105,7 +116,9 @@ impl<T: 'static> Computed<T> {
     ///
     /// Wraps [`samara_signals::Computed::with`](https://github.com/wuzekang/samara).
     pub fn with<O>(&self, f: impl FnOnce(&T) -> O) -> O {
-        self.inner.with(f)
+        let output = self.inner.with(f);
+        crate::remote::read_signal(self.key());
+        output
     }
 
     /// Run `f` with a shared reference to the current value without tracking
@@ -122,7 +135,9 @@ impl<T: 'static + Clone> Computed<T> {
     ///
     /// Wraps [`samara_signals::Computed::get`](https://github.com/wuzekang/samara).
     pub fn get(&self) -> T {
-        self.inner.get()
+        let value = self.inner.get();
+        crate::remote::read_signal(self.key());
+        value
     }
 
     /// Read the current value without tracking a dependency, cloning it.

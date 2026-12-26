@@ -1,0 +1,14 @@
+[package]
+name = "rsconnect_vizia"
+version = "0.5.0"
+edition = "2024"
+description = "Vizia bindings for rsconnect: mirror rsconnect signals and computeds into vizia effects"
+license = "MIT"
+repository = "https://github.com/guitarino/rsconnect"
+keywords = ["vizia", "reactive", "signals", "ui", "state"]
+# Ship the crate's own README with the package.
+readme = "README.md"
+
+[dependencies]
+vizia_reactive = "0.5.0"
+rsconnect = { version = "0.5.0", path = "../rsconnect" }

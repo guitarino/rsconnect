@@ -2,6 +2,7 @@
 //!
 //! Wraps `samara_signals::{Signal, SignalReadGuard, SignalWriteGuard, signal}`.
 
+use crate::remote::{create_signal, register_remote_cleanup, register_tracker};
 use crate::types::{Location, NodeKey};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,9 +16,9 @@ thread_local! {
     /// (`reads` counts [`SignalReadGuard`]s), while an exclusive write borrow
     /// (`writes`, held by either a [`SignalWriteGuard`] or a
     /// [`SignalUnsafeWriteGuard`]) excludes everything else. samara's own
-    /// borrow state only sees the guards it hands out itself — it knows nothing
+    /// borrow state only sees the guards it hands out itself. It knows nothing
     /// about unchecked writes (which register no `WRITING` borrow) and allows
-    /// stacked read borrows — so this registry is what makes exclusivity
+    /// stacked read borrows, so this registry is what makes exclusivity
     /// explicit for every guard kind.
     static ACTIVE_BORROWS: RefCell<HashMap<NodeKey, BorrowCounts>> = RefCell::new(HashMap::new());
 }
@@ -29,14 +30,14 @@ struct BorrowCounts {
     /// this can exceed 1.
     reads: usize,
     /// Outstanding exclusive write borrows ([`SignalWriteGuard`] or
-    /// [`SignalUnsafeWriteGuard`]); at most one — while nonzero, no guard of
+    /// [`SignalUnsafeWriteGuard`]); at most one. While nonzero, no guard of
     /// any kind may be acquired on the node.
     writes: usize,
 }
 
 /// Panics if `key` is borrowed in any way: read guards stack onto each other,
-/// but an exclusive write of either kind excludes everything else. Check-only —
-/// records nothing, so a panic leaves the registry clean. Exclusive
+/// but an exclusive write of either kind excludes everything else. It records
+/// nothing (check-only), so a panic leaves the registry clean. Exclusive
 /// acquisitions call this *before* touching samara, so every cross-kind
 /// conflict is reported by this registry rather than incidentally by samara's
 /// borrow state.
@@ -133,12 +134,6 @@ pub struct Signal<T> {
     inner: samara_signals::Signal<T>,
 }
 
-impl<T> Signal<T> {
-    pub(crate) fn from_inner(inner: samara_signals::Signal<T>) -> Self {
-        Self { inner }
-    }
-}
-
 impl<T> Debug for Signal<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Signal").finish_non_exhaustive()
@@ -158,7 +153,9 @@ impl<T: 'static + Clone> Signal<T> {
     ///
     /// Wraps [`samara_signals::Signal::get`](https://github.com/wuzekang/samara).
     pub fn get(&self) -> T {
-        self.inner.get()
+        let value = self.inner.get();
+        crate::remote::read_signal(self.key());
+        value
     }
 
     /// Read the current value without tracking a dependency, cloning it.
@@ -170,6 +167,19 @@ impl<T: 'static + Clone> Signal<T> {
 }
 
 impl<T: 'static> Signal<T> {
+    pub(crate) fn from_inner(inner: samara_signals::Signal<T>) -> Self {
+        let key = NodeKey::from_inner(inner.key());
+        // Tracked-read closure for `read_signal_by_key`: the type-erased
+        // mirror of what `Signal::read` does for this node. Registered before
+        // `create_signal`: mirror effects run immediately and read back.
+        register_tracker(key, move || {
+            let _guard: SignalReadGuard<'_, ()> = SignalReadGuard::new(key);
+        });
+        register_remote_cleanup(key);
+        create_signal(key);
+        Self { inner }
+    }
+
     /// Create a signal, recording the caller's location as its creation
     /// location. [`signal`] is the usual entry point.
     ///
@@ -221,6 +231,7 @@ impl<T: 'static> Signal<T> {
     /// Wraps [`samara_signals::Signal::track`](https://github.com/wuzekang/samara).
     pub fn track(&self) {
         self.inner.track();
+        crate::remote::read_signal(self.key());
     }
 
     /// Borrow-check without tracking dependencies.
@@ -237,7 +248,9 @@ impl<T: 'static> Signal<T> {
     /// Wraps [`samara_signals::Signal::read`](https://github.com/wuzekang/samara).
     pub fn read(&self) -> SignalReadGuard<'_, T> {
         let key = self.key();
-        SignalReadGuard::from_inner(key, self.inner.read())
+        let guard = SignalReadGuard::from_inner(key, self.inner.read());
+        crate::remote::read_signal(key);
+        guard
     }
 
     /// Acquire exclusive borrow, returning a write guard. Subscribers are
@@ -246,8 +259,8 @@ impl<T: 'static> Signal<T> {
     /// Wraps [`samara_signals::Signal::write`](https://github.com/wuzekang/samara).
     pub fn write(&self) -> SignalWriteGuard<'_, T> {
         let key = self.key();
-        // Validate exclusivity before samara so the borrow registry — not
-        // samara's incidental `READ_MASK` conflict — reports cross-kind clashes.
+        // Validate exclusivity before samara so the borrow registry, not
+        // samara's incidental `READ_MASK` conflict, reports cross-kind clashes.
         ensure_can_write(key);
         SignalWriteGuard::from_inner(key, self.inner.write())
     }
@@ -258,7 +271,9 @@ impl<T: 'static> Signal<T> {
     ///
     /// Wraps [`samara_signals::Signal::with`](https://github.com/wuzekang/samara).
     pub fn with<O>(&self, f: impl FnOnce(&T) -> O) -> O {
-        self.inner.with(f)
+        let output = self.inner.with(f);
+        crate::remote::read_signal(self.key());
+        output
     }
 
     /// Borrow the value through a callback without tracking a dependency
@@ -469,7 +484,7 @@ impl AddAssign<i32> for Signal<i32> {
 /// rsconnect's per-node borrow registry enforces plain Rust borrow rules across
 /// every guard kind: while this exclusive write lives, creating a
 /// [`SignalReadGuard`] or a [`SignalUnsafeWriteGuard`] for the same node
-/// panics — and conversely, the constructors below panic while an exclusive
+/// panics, and conversely, the constructors below panic while an exclusive
 /// write of either kind is outstanding. Read borrows, by contrast, stack.
 ///
 /// Wraps [`samara_signals::SignalWriteGuard`](https://github.com/wuzekang/samara).
@@ -619,4 +634,13 @@ impl<T: 'static> Deref for SignalReadGuard<'_, T> {
 pub fn signal<T: 'static>(initial: T) -> Signal<T> {
     crate::dispose::note_thread_usage();
     Signal::from_inner(samara_signals::signal(initial))
+}
+
+/// Track the node identified by `key` (signal or computed) as a dependency
+/// of the active effect, without naming its value type. Does nothing if the
+/// node is dead or cannot currently be borrowed (the underlying panic is
+/// caught, and it resolves before anything is recorded, so nothing is left
+/// behind).
+pub fn read_signal_by_key(key: NodeKey) {
+    crate::remote::track_node(key);
 }
