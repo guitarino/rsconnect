@@ -2,7 +2,7 @@
 name = "rsconnect_vizia"
 version = "0.5.0"
 edition = "2024"
-description = "Vizia bindings for rsconnect: mirror rsconnect signals and computeds into vizia effects"
+description = "Vizia bindings for rsconnect signals-based state"
 license = "MIT"
 repository = "https://github.com/guitarino/rsconnect"
 keywords = ["vizia", "reactive", "signals", "ui", "state"]
@@ -12,3 +12,56 @@ readme = "README.md"
 [dependencies]
 vizia_reactive = "0.5.0"
 rsconnect = { version = "0.5.0", path = "../rsconnect" }
+# Only compiled with `--features windowed-tests`: the GPU tier drives a real
+# vizia application (winit + skia need a display and GL, so it stays opt-in).
+# Cargo does not allow optional dev-dependencies, so this mirrors how
+# rsconnect_gpui gates gpui_platform.
+vizia = { version = "0.5.0", optional = true }
+
+[dev-dependencies]
+# Integration tests build `#[reactive]` state through the macros, like the
+# rsconnect_gpui tests do.
+rsconnect_macros = { version = "0.4.5", path = "../rsconnect_macros" }
+
+[features]
+# Enables the windowed GPU tier: with this feature compiled in and
+# `RSCONNECT_VIZIA_WINDOWED=1` set at run time, tests run through a real
+# vizia window instead of the headless CPU tier. Plain `cargo test` never
+# compiles or links vizia.
+windowed-tests = ["dep:vizia"]
+
+[lints.cargo]
+# `vizia` is an optional dependency consumed only by the windowed GPU test
+# tier; the library target never references it, so cargo's unused-dependencies
+# lint would warn even with the feature enabled. This mirrors the optional
+# `gpui_platform` test dependency in rsconnect_gpui.
+unused_dependencies = "allow"
+
+# Windowed GPU tier: each scenario is its own binary with a `main()`, so the
+# winit event loop is built on the main thread and only one loop exists per
+# process (both hard winit requirements that `cargo test`'s worker threads and
+# per-binary loop reuse would otherwise violate). Run with
+# `RSCONNECT_VIZIA_WINDOWED=1 cargo test --features windowed-tests`.
+[[test]]
+name = "00_windowed_counter_basic"
+harness = false
+
+[[test]]
+name = "00_windowed_counter_untracked"
+harness = false
+
+[[test]]
+name = "01_windowed_reactive_struct"
+harness = false
+
+[[test]]
+name = "02_windowed_computed"
+harness = false
+
+[[test]]
+name = "03_windowed_scope_dispose"
+harness = false
+
+[[test]]
+name = "03_windowed_remove_remote"
+harness = false

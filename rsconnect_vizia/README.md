@@ -46,3 +46,10 @@ The remote keeps a per-thread map from rsconnect node keys to mirrored vizia sig
 ## Lifecycle
 
 Mirrors live and die with their nodes: disposing an rsconnect signal or computed removes its mirror, and the graph returns to its baseline. `remove_remote(VIZIA_REMOTE)` unregisters the remote and tears down every existing mirror immediately; adding it again resumes mirroring. Everything is thread-local, matching rsconnect's single-threaded graph, so register the remote on each thread that uses it.
+
+## Tests
+
+The integration tests in [`tests/`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_vizia/tests) run under two bootstraps:
+
+- **Headless (default):** `cargo test` runs the scenarios against the reactive mirror with no display required, exercising rsconnect-to-vizia propagation without opening a window.
+- **Windowed (opt-in):** `cargo test --features windowed-tests` with `RSCONNECT_VIZIA_WINDOWED=1` runs them in real vizia windows through the native winit backend. Both gates are required so plain `cargo test` never compiles or links vizia.

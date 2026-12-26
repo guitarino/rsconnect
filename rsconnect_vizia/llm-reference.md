@@ -51,3 +51,8 @@ run_action(|| {
 3. Everything is thread-local: a remote registered on one thread does not mirror another thread's graph. Register per thread.
 4. A vizia effect subscribes to rsconnect state only through tracked reads; use `untrack` or `get_untracked` to read without subscribing.
 5. Disposing the rsconnect node disposes its mirror, so vizia effects stop seeing it; the graph returns to baseline.
+
+## Tests
+
+- Headless (default): `cargo test` runs the scenarios against the reactive mirror; no display required.
+- Windowed (opt-in): `RSCONNECT_VIZIA_WINDOWED=1 cargo test --features windowed-tests` runs them in real vizia windows via winit. Each scenario is its own `harness = false` binary, so each window gets a main-thread event loop in its own process. Plain `cargo test` skips the windowed binaries and never compiles or links vizia.
