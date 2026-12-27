@@ -1,6 +1,6 @@
 # rsconnect
 
-`rsconnect` brings **fine-grained, signals-based reactive state** to Rust. The workspace ships these crates: `rsconnect`, a wrapper around the [samara signals](https://github.com/wuzekang/samara); `rsconnect_macros`, the attribute macros that turn plain structs and traits into reactive structures; and bindings for [GPUI](https://github.com/zed-industries/gpui) (`rsconnect_gpui` - see [README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md)) and [Vizia](https://github.com/vizia/vizia) (`rsconnect_vizia` - see [README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_vizia/README.md)).
+`rsconnect` brings **fine-grained, signals-based reactive state** to Rust. The workspace ships these crates: `rsconnect`, a wrapper around the [samara signals](https://github.com/wuzekang/samara); `rsconnect_macros`, the attribute macros that turn plain structs and traits into reactive structures; and bindings for [GPUI](https://github.com/zed-industries/gpui) (`rsconnect_gpui` - see [README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md)).
 
 ```rust
 use rsconnect_macros::{reactive, reactive_derived};
@@ -57,10 +57,7 @@ run_action(|| {
 
 ### Integrations with UI libraries
 
-`rsconnect` also provides and maintains integrations between our reactive signals / structs and UI frameworks:
-
-- **GPUI:** [`rsconnect_gpui`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md) binds rsconnect state to [GPUI](https://github.com/zed-industries/gpui) views. Render bodies subscribe automatically and redraw when the values they read change, with no manual notify.
-- **Vizia:** [`rsconnect_vizia`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_vizia/README.md) mirrors rsconnect state into [vizia](https://github.com/vizia/vizia) reactive signals, so vizia effects subscribe to your rsconnect state and re-run when it changes.
+`rsconnect` also provides and maintains an integration between our reactive signals / structs and [GPUI](https://github.com/zed-industries/gpui): [`rsconnect_gpui`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md) binds rsconnect state to GPUI views, where render bodies subscribe automatically and redraw when the values they read change, with no manual notify.
 
 ## Use reactive structures for your state!
 
@@ -644,28 +641,32 @@ One benefit of this approach is that you do not have to write the snapshot and s
 
 ## Remotes: bridging to other reactive systems
 
-Your reactive state does not have to stay inside `rsconnect`. A **remote** mirrors every signal and computed you create into another reactive library, so effects there watch your state and re-run when it changes. [`rsconnect_vizia`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_vizia/README.md) is a ready-made remote for [vizia](https://github.com/vizia/vizia) UIs: add it once, and your reactive structs drive vizia effects directly.
+Your reactive state can live in another reactive library too. A **remote** copies every signal and computed you create into that library as a remote signal, so its effects watch your state and re-run when it changes. You write the bridge in your own crate as a `Remote` descriptor: one field per hook. `rsconnect` forwards the hooks.
+
+Register a remote with `add_remote` before you create state, so every signal you create afterwards gets its remote signal. From then on, every signal or computed creation, every tracked read, and every disposal is forwarded to the remote.
+
+Here's an example where `ui_signals` stands in for the reactive library you are bridging to. It has signals and effects of its own. A bridge lets an effect on either side see changes from the other. `UI_REMOTE` is that bridge, and the section below builds one:
 
 ```rust
 use rsconnect::{add_remote, run_action};
 use rsconnect_macros::reactive;
-use rsconnect_vizia::VIZIA_REMOTE;
-use vizia_reactive::Effect;
+use ui_signals::Effect;
 
 #[reactive(counter)]
 struct Counter {
     count: i32,
 }
 
-add_remote(VIZIA_REMOTE);
+// Register before creating state, so its signals get remote signals.
+add_remote(UI_REMOTE);
 
 let mut counter = counter::Reactive::new(Counter { count: 0 });
 
-// A vizia effect reading the field subscribes to it: the body re-runs
-// whenever `count` changes. Untracked reads do not subscribe.
-Effect::<(), _>::new({
+// The effect reads the field, subscribes to it, and re-runs whenever `count`
+// changes. An untracked read would not subscribe.
+Effect::new({
     let counter = counter.clone();
-    move |_| println!("count is {}", *counter.get_count())
+    move || println!("count is {}", *counter.get_count())
 });
 // LOGS: count is 0
 
@@ -676,9 +677,96 @@ run_action(|| {
 // LOGS: count is 2 (both writes flush once, on both sides)
 ```
 
-`add_remote` forwards signal creation, tracked reads, and disposal to the remote, so the mirrored state stays in sync. Reads that track dependencies (`get`, `read`, `with`, `track`) subscribe the remote's current effect; untracked reads (`peek`, `get_untracked`, `with_untracked`) opt out, the same way `untrack` does on the rsconnect side. `run_action` wraps both systems in one transaction, so effects on either side flush once with a consistent state.
+Reads that track dependencies (`get`, `read`, `with`, `track`) reach the remote's `read_signal` hook, which is where the other library subscribes its current effect. Untracked reads (`peek`, `get_untracked`, `with_untracked`) stay inside rsconnect, so they opt out of the coupling the same way `rsconnect::untrack` does on this side. `run_action` chains through every registered remote, so both libraries defer notifications and flush once with a consistent state. `untrack` chains the same way, for tracking.
 
-To bridge another reactive system, implement the hooks of `rsconnect::Remote`, a `const` bridge of function pointers that carries no state: you keep your per-node state inside your own library and clean it up through those hooks. The API reference below details every hook, and [`rsconnect_vizia`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_vizia/README.md) is a complete worked example. `remove_remote` unregisters a remote and tears down its mirrors right away.
+### Implementing your own remote
+
+`rsconnect::Remote` describes your bridge: one field per hook, every one of them a function pointer. Your library owns the per-node state, and each hook is where you build it or clean it up. Build the descriptor at runtime, or export it as a `const`. The second is convenient, because registration then takes one named value. This bridge keeps its remote signals in a thread-local map keyed by node key, which suits a graph that lives on one thread:
+
+```rust
+use rsconnect::{NodeKey, Remote, Scope, current_effect, read_signal_by_key, untrack};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use ui_signals::{Signal, batch, untrack as suspend_tracking};
+
+thread_local! {
+    /// One remote signal per node, plus the scope owning its effect.
+    static SIGNALS: RefCell<HashMap<NodeKey, (Signal<Empty>, Scope)>> = RefCell::new(HashMap::new());
+}
+
+/// A remote signal carries no value, only change notifications. `PartialEq`
+/// reports false, so every write notifies subscribers.
+struct Empty;
+
+impl PartialEq for Empty {
+    fn eq(&self, _other: &Self) -> bool {
+        false
+    }
+}
+
+fn create_signal(key: NodeKey) {
+    if SIGNALS.with(|signals| signals.borrow().contains_key(&key)) {
+        return;
+    }
+
+    // Build outside the borrow: the effect runs now and re-enters these hooks.
+    let signal = Signal::new(Empty);
+    let scope = rsconnect::scope(move || {
+        rsconnect::effect(move || {
+            read_signal_by_key(key);
+            untrack(|| *signal.write() = Empty);
+        });
+    });
+
+    SIGNALS.with(|signals| signals.borrow_mut().insert(key, (signal, scope)));
+}
+
+fn read_signal(key: NodeKey) {
+    if current_effect().is_some() {
+        // An rsconnect effect is running, not the library's.
+        // Exiting early here helps prevent infinite loops.
+        return;
+    }
+    SIGNALS.with(|signals| {
+        if let Some((signal, _)) = signals.borrow().get(&key) {
+            signal.read();
+        }
+    });
+}
+
+fn remove_signal(key: NodeKey) {
+    // Remove before disposing: disposal re-enters the map.
+    let scope = SIGNALS
+        .with(|signals| signals.borrow_mut().remove(&key))
+        .map(|(_, scope)| scope);
+    if let Some(scope) = scope {
+        scope.dispose();
+    }
+}
+
+fn on_remote_cleanup() {
+    let scopes: Vec<Scope> = SIGNALS.with(|signals| {
+        let mut signals = signals.borrow_mut();
+        let collected = signals.values().map(|(_, scope)| *scope).collect();
+        signals.clear();
+        collected
+    });
+    for scope in scopes {
+        scope.dispose();
+    }
+}
+
+pub const UI_REMOTE: Remote = Remote {
+    create_signal,
+    read_signal,
+    remove_signal,
+    untrack: suspend_tracking,
+    run_action: batch,
+    on_remote_cleanup,
+};
+```
+
+The effect built in `create_signal` tracks the node through `read_signal_by_key`, so it re-runs when the node changes. `read_signal` subscribes the library's current effect with `signal.read()`.
 
 ## API Documentation
 
@@ -955,22 +1043,22 @@ The weak-reference bridge implemented by every macro-generated reactive object. 
 
 ### Remotes
 
-Bridge rsconnect state into another reactive library so effects there subscribe to it. Advanced usage; see the Remotes section above for the concept and [`rsconnect_vizia`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_vizia/README.md) for a worked example.
+Bridge rsconnect state into another reactive library so effects there subscribe to it. Advanced usage; see the Remotes section above for the concept, the hook order, and a sketch of a bridge.
 
 #### `add_remote(remote: Remote)`, `remove_remote(remote: Remote)`
 
-Register or unregister a remote for the current thread. While registered, every signal or computed creation, tracked read, and disposal is forwarded to the remote, and `untrack` and `run_action` chain through it. `remove_remote` unregisters the remote and tears down its existing mirrors immediately; removing one that was never added is a no-op.
+Register or unregister a remote for the current thread. While registered, every signal or computed creation, tracked read, and disposal is forwarded to the remote, and `untrack` and `run_action` chain through it. `remove_remote` unregisters the remote and tears down its remote signals immediately; removing one that was never added is a no-op.
 
 #### `Remote`
 
-A `const`, stateless bridge assembled from function pointers; the remote library owns its per-node state and teardown. Its fields:
+A descriptor for your remote: one field per hook, no fields holding data. The remote library owns its per-node state and teardown. Its fields:
 
-- `create_signal: fn(NodeKey)`: a signal or computed was created; mirror it.
-- `read_signal: fn(NodeKey)`: a tracked read occurred; forward it so the remote's current effect subscribes to the mirrored value. Untracked reads (`peek`, `get_untracked`, `with_untracked`) do not call this.
-- `remove_signal: fn(NodeKey)`: the node is being disposed; tear its mirror down.
+- `create_signal: fn(NodeKey)`: a signal or computed was created; give the node its remote signal.
+- `read_signal: fn(NodeKey)`: a tracked read occurred; forward it so the remote's current effect subscribes to the remote signal. Untracked reads (`peek`, `get_untracked`, `with_untracked`) do not call this.
+- `remove_signal: fn(NodeKey)`: the node is being disposed; drop its remote signal.
 - `untrack: fn(&dyn Fn())`: run the rest of the chain with dependency tracking suspended in both systems.
 - `run_action: fn(&dyn Fn())`: run the rest of the chain as a transaction; both sides defer notifications and flush once.
-- `on_remote_cleanup: fn()`: tear down every mirror the remote holds.
+- `on_remote_cleanup: fn()`: drop every remote signal the remote still holds.
 
 ## Further Reading
 

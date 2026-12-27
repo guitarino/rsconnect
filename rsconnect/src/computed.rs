@@ -36,8 +36,8 @@ impl<T: 'static> Computed<T> {
         let key = NodeKey::from_inner(inner.key());
         // Tracked-read closure for `read_signal_by_key`: samara offers no
         // key-based computed tracking, so the typed handle is captured here.
-        // Registered before `create_signal`: mirror effects run immediately
-        // and read back.
+        // Registered before `create_signal`: a remote's own effect runs
+        // immediately and reads back.
         register_tracker(key, move || inner.track());
         register_remote_cleanup(key);
         create_signal(key);

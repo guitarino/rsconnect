@@ -170,8 +170,9 @@ impl<T: 'static> Signal<T> {
     pub(crate) fn from_inner(inner: samara_signals::Signal<T>) -> Self {
         let key = NodeKey::from_inner(inner.key());
         // Tracked-read closure for `read_signal_by_key`: the type-erased
-        // mirror of what `Signal::read` does for this node. Registered before
-        // `create_signal`: mirror effects run immediately and read back.
+        // equivalent of what `Signal::read` does for this node. Registered
+        // before `create_signal`: a remote's own effect runs immediately and
+        // reads back.
         register_tracker(key, move || {
             let _guard: SignalReadGuard<'_, ()> = SignalReadGuard::new(key);
         });

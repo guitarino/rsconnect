@@ -1,12 +1,13 @@
 //! Remotes: bridges to other reactive systems.
 //!
 //! A [`Remote`] is a set of function pointers through which another reactive
-//! library (a "remote", e.g. `rsconnect_vizia`) mirrors rsconnect's graph:
-//! signals/computeds are mirrored on creation ([`Remote::create_signal`]),
-//! reads are forwarded ([`Remote::read_signal`]), and mirrors are torn down
-//! with the node ([`Remote::remove_signal`]). Tracking control (`untrack`) and
-//! batching (`run_action`) are chained through every registered remote so
-//! both systems agree on when effects re-run.
+//! library (a "remote", written in its own crate) copies rsconnect's graph:
+//! signals/computeds get a remote signal on creation
+//! ([`Remote::create_signal`]), reads are forwarded ([`Remote::read_signal`]),
+//! and those remote signals are dropped with the node
+//! ([`Remote::remove_signal`]). Tracking control (`untrack`) and batching
+//! (`run_action`) are chained through every registered remote so both systems
+//! agree on when effects re-run.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -20,18 +21,19 @@ use crate::types::NodeKey;
 /// notifications, ...).
 type Hook = fn(&dyn Fn());
 
-/// A bridge to another reactive system. All fields are plain function
-/// pointers so a remote is a `const` value with no state of its own; the
-/// remote library keeps any per-node state (e.g. a signal map) itself.
+/// A descriptor for a bridge to another reactive system: one function pointer
+/// per hook, and no field holding data. The remote library owns its per-node
+/// state and teardown, so build it at runtime or export it as a `const`.
 pub struct Remote {
-    /// A signal or computed with this key was created in rsconnect: mirror it.
+    /// A signal or computed with this key was created in rsconnect: give the
+    /// node its remote signal.
     pub create_signal: fn(NodeKey),
     /// The node with this key was read in rsconnect: forward the read so the
-    /// remote's current effect subscribes to the mirrored value. Only tracked
+    /// remote's current effect subscribes to the remote signal. Only tracked
     /// reads call this; untracked reads (`peek`, `get_untracked`,
     /// `with_untracked`) opt out of coupling and do not forward.
     pub read_signal: fn(NodeKey),
-    /// The node with this key is being removed: tear the mirror down.
+    /// The node with this key is being removed: drop its remote signal.
     pub remove_signal: fn(NodeKey),
     /// Run `f` with dependency tracking suspended in both systems.
     pub untrack: Hook,
@@ -39,8 +41,8 @@ pub struct Remote {
     /// until the outermost action completes, so effects flush once with a
     /// consistent state. Depth-counted; nested actions compose.
     pub run_action: Hook,
-    /// Tear down every mirror this remote holds. [`remove_remote`] calls it so
-    /// mirrors created before the removal are cleaned up immediately instead
+    /// Drop every remote signal this remote holds. [`remove_remote`] calls it so
+    /// remote signals created before the removal are cleaned up immediately instead
     /// of lingering until the thread ends. Each remote clears its own state
     /// here; rsconnect knows nothing about a remote's internals.
     pub on_remote_cleanup: fn(),
@@ -60,7 +62,7 @@ thread_local! {
 }
 
 /// Stash the tracked-read closure for `key` (signal or computed node).
-/// Must run before the node is handed to remotes: mirror effects run
+/// Must run before the node is handed to remotes: the remote's own effects run
 /// immediately at creation and read the node back through `track_node`.
 pub(crate) fn register_tracker(key: NodeKey, track: impl Fn() + 'static) {
     TRACKERS.with(|trackers| {
@@ -87,7 +89,7 @@ pub fn add_remote(remote: Remote) {
 }
 
 /// Unregister a remote. Identified by its `read_signal` function pointer;
-/// removing a remote that was never added is a no-op. Mirrors created before
+/// removing a remote that was never added is a no-op. Remote signals created before
 /// the removal are torn down immediately via the remote's `on_remote_cleanup`
 /// hook, so nothing lingers.
 pub fn remove_remote(remote: Remote) {
@@ -105,7 +107,7 @@ pub fn remove_remote(remote: Remote) {
     }
 }
 
-/// Tear down every remote's mirror of `key`. Registered as an `on_cleanup`
+/// Tell every remote to drop its remote signal for `key`. Registered as an `on_cleanup`
 /// callback at node creation, so it fires whenever the node is disposed.
 /// The registry is looked up lazily, so remotes added after the node was
 /// created still see the removal.
