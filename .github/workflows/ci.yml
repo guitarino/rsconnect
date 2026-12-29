@@ -30,14 +30,20 @@ jobs:
       # Cache the compiled dependency graph, keyed on Cargo.lock.
       - uses: Swatinem/rust-cache@v2
 
-      # No system packages needed: GUI tests are headless by default and only
-      # use native backends behind the opt-in `windowed-tests` feature, so plain
-      # CI never needs a display.
+      # GUI tests are headless by default and only use native backends behind
+      # the opt-in `windowed-tests` feature, so CI never needs a display. The
+      # one exception is link-time: rsconnect_freya pulls in Freya's Skia
+      # bindings, whose build script always links the system freetype and
+      # fontconfig on Linux (Freya's own CI installs the same packages). The
+      # reactive tests themselves need no display or GPU.
       - name: Format
         run: cargo fmt --all --check
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Install Freya link dependencies
+        run: sudo apt update && sudo apt install -y libfontconfig1-dev libfreetype6-dev
 
       - name: Tests
         run: cargo test --workspace --locked
