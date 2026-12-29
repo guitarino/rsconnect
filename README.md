@@ -646,7 +646,7 @@ One benefit of this approach is that you do not have to write the snapshot and s
 
 Your reactive state can live in another reactive library too. A **remote** copies every signal and computed you create into that library as a remote signal, so its effects watch your state and re-run when it changes. You write the bridge in your own crate as a `Remote` descriptor: one field per hook. `rsconnect` forwards the hooks.
 
-Two remotes ship with this workspace and show the pattern end to end: [`rsconnect_gpui`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md) for GPUI views, and [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md) for Freya apps.
+One remote ships with this workspace and shows the pattern end to end: [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md) for Freya apps.
 
 Register a remote with `add_remote` before you create state, so every signal you create afterwards gets its remote signal. From then on, every signal or computed creation, every tracked read, and every disposal is forwarded to the remote.
 
