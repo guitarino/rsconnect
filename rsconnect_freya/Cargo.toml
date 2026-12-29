@@ -1,0 +1,73 @@
+[package]
+name = "rsconnect_freya"
+version = "0.5.1"
+edition = "2024"
+description = "Freya bindings for rsconnect: signals-based reactive state in Freya apps"
+license = "MIT"
+repository = "https://github.com/guitarino/rsconnect"
+keywords = ["freya", "reactive", "signals", "ui", "state"]
+# This crate's own README documents the bindings; it ships with the package.
+readme = "README.md"
+
+[dependencies]
+# The reactive primitives this bridge mirrors into (State, ReactiveContext)
+# live in freya-core, which ships inside the freya crate. Depending on freya
+# keeps a single freya-core instance per version range in a user's tree: the
+# bridge and the app must share one reactive runtime, since every hook is
+# thread-local. Default features are off because the bridge only needs the
+# reactivity runtime; users add freya's windowing/rendering features themselves
+# and cargo unions them.
+freya = { version = "0.5", default-features = false }
+# Owner/UnsyncStorage for the throwaway reactive context that suspends
+# tracking inside `untrack`. Version-matched to freya's own dependency so both
+# resolve to the same crate.
+generational-box = "0.7"
+rsconnect = { version = "0.5.1", path = "../rsconnect" }
+
+[dev-dependencies]
+# The headless harness drives Freya global tasks with a noop waker, and the
+# windowed scenarios pace themselves with sleep futures built on poll_fn.
+futures-util = "0.3"
+# Integration tests build `#[reactive]` state through the macros, like the
+# rsconnect_gpui tests do.
+rsconnect_macros = { version = "0.5.1", path = "../rsconnect_macros" }
+
+[features]
+# Windowed GPU tier: enables freya's windowing + GPU rendering so the scenario
+# binaries can open real windows. Headless CI never activates it.
+windowed-tests = ["freya/winit", "freya/gpu"]
+
+# Each dual-tier scenario file is a `harness = false` target: its `main()` runs
+# on the process main thread, which is where winit allows an event loop to be
+# built. `main()` runs the file's headless-only checks and then the scenario in
+# either the windowed or the headless tier (see tests/common). Plain `cargo test`
+# takes the headless tier; `RSCONNECT_FREYA_WINDOWED=1 cargo test --features
+# windowed-tests` opens real windows. `07_remote_chaining` stays a normal
+# libtest target (auto-detected, no entry needed).
+[[test]]
+name = "00_counter"
+harness = false
+
+[[test]]
+name = "01_read_forwarding"
+harness = false
+
+[[test]]
+name = "02_computed"
+harness = false
+
+[[test]]
+name = "03_disposal"
+harness = false
+
+[[test]]
+name = "04_remove_remote"
+harness = false
+
+[[test]]
+name = "05_transactions"
+harness = false
+
+[[test]]
+name = "06_untrack"
+harness = false
