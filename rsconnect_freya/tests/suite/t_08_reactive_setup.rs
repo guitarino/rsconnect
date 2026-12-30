@@ -30,8 +30,7 @@ struct Profile {
 
 /// The write the Rename button performs. The windowed scenario body drives
 /// this same function, so the test re-renders the label without a click.
-fn rename_to_lovelace(profile: &profile::Reactive) {
-    let mut profile = profile.clone();
+fn rename_to_lovelace(profile: &mut profile::Reactive) {
     profile.change_name(|name| *name = format!("{name} Lovelace"));
 }
 
@@ -81,8 +80,8 @@ pub(crate) fn reactive_setup_scenario(ctx: common::Ctx) -> common::Scenario {
                 .child(
                     Button::new()
                         .on_press({
-                            let profile = profile.clone();
-                            move |_| rename_to_lovelace(&profile)
+                            let mut profile = profile.clone();
+                            move |_| rename_to_lovelace(&mut profile)
                         })
                         .child("Rename"),
                 )
@@ -134,13 +133,13 @@ pub(crate) fn reactive_setup_scenario(ctx: common::Ctx) -> common::Scenario {
             // Let the window render its first frame: the provider hook owns
             // the state and the label subscribes to it.
             ctx.pace().await;
-            let ui_profile = ui_state
+            let mut ui_profile = ui_state
                 .borrow()
                 .clone()
                 .expect("the window never rendered the provider's state");
             // Drive the same write the Rename button performs, so the label
             // re-renders without anyone clicking.
-            rename_to_lovelace(&ui_profile);
+            rename_to_lovelace(&mut ui_profile);
             // Hold the new name on screen long enough to watch it land.
             ctx.pace().await;
             return;
