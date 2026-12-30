@@ -5,14 +5,10 @@
 //! is exercised alongside the visible computed, and every assertion runs in both
 //! tiers.
 //!
-//! This file is a `harness = false` target: `main()` runs the scenario in the
-//! windowed tier (`RSCONNECT_FREYA_WINDOWED=1` and `--features windowed-tests`,
-//! on the main thread where winit builds event loops) or the headless tier
-//! (plain `cargo test`). The windowed tier additionally shows the UI.
+//! This scenario runs inside the `00_run_suite` target, which spawns one
+//! subprocess per scenario; see `tests/common` for the tier mechanics.
 
-#![allow(dead_code)]
-
-mod common;
+use crate::common;
 
 use std::{
     cell::{Cell, RefCell},
@@ -34,7 +30,7 @@ trait CounterDerived {
     }
 }
 
-fn computed_scenario(ctx: common::Ctx) -> common::Scenario {
+pub(crate) fn computed_scenario(ctx: common::Ctx) -> common::Scenario {
     let mut counter = counter::Reactive::new(Counter { count: 2 });
 
     // UI: the computed rendered alongside its source; both labels must update
@@ -117,8 +113,4 @@ fn computed_scenario(ctx: common::Ctx) -> common::Scenario {
         body,
         verify,
     }
-}
-
-fn main() {
-    common::run_scenario(computed_scenario);
 }

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{ScenarioFuture, close_and_quit, close_window, force_frame, yield_to_platform};
 use gpui::{

@@ -4,7 +4,7 @@ Freya bindings for rsconnect state. Register `FREYA_REMOTE` with `rsconnect::add
 
 ## Facts
 
-- Public surface: one const, `FREYA_REMOTE: rsconnect::Remote`. Everything else is rsconnect and freya APIs.
+- Public surface: `FREYA_REMOTE: rsconnect::Remote` plus the reactive-setup hooks `use_reactive_provider` and `use_reactive_state`. Everything else is rsconnect and freya APIs.
 - Depends on freya 0.5 with default features off, so only the reactive runtime is compiled in. The app must add `freya` itself with the windowing/GPU features it needs, and cargo unifies both into one freya-core instance. That sharing is required because every hook is thread-local. A freya version outside the 0.5 range resolves a second copy, and the mirrored remote signals never reach the app's contexts.
 - Single-threaded like rsconnect: handles are `!Send + !Sync`, the mirrored remote signals live in thread-locals, and registration is per thread.
 - Pair with `rsconnect_macros` (`#[reactive]`, `#[reactive_derived]`) for multi-signal state. The remote mirrors any rsconnect node, raw signals included.
@@ -54,6 +54,40 @@ fn main() {
 - Leak gate: reads performed while an rsconnect effect is current never subscribe the surrounding Freya context, because the read belongs to the rsconnect effect. Without the gate, internal reads would re-run Freya effects forever. Legitimate Freya reads inside a `run_action` closure still subscribe.
 - Lifecycle: disposing a node disposes the scope owning its mirrored remote signal (`remove_signal`). Dropping the last reactive-struct handle disposes its scope and tears down its mirrored remote signals. `remove_remote(FREYA_REMOTE)` clears pending writes and disposes every mirrored remote signal. Re-adding resumes mirroring only for state created afterwards. Thread-exit teardown while mirrored remote signals are still live is safe: the hooks reach thread-locals with `try_with`.
 - Hook chaining: the remote composes with other registered remotes. Hooks fire in registry order around each operation, and each remote keeps its own mirrored remote signals.
+
+## Reactive setup
+
+Call `use_reactive_provider(&setup)` to own a `rsconnect::ReactiveSetup`'s state in one component, and read it from descendants with `use_reactive_state`:
+
+```rust
+use freya::prelude::*;
+use rsconnect::ReactiveSetup;
+use rsconnect_freya::{use_reactive_provider, use_reactive_state};
+use rsconnect_macros::reactive;
+
+#[reactive(counter)]
+struct Counter { count: i32 }
+
+#[derive(PartialEq)]
+struct CounterLabel;
+
+impl Component for CounterLabel {
+    fn render(&self) -> impl IntoElement {
+        let count = use_reactive_state::<counter::Reactive, _>(|c| *c.get_count());
+        label().text(format!("Count: {count}"))
+    }
+}
+
+fn app() -> impl IntoElement {
+    let setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 0 }));
+    use_reactive_provider(&setup); // you own the state for this subtree
+    rect().child(CounterLabel).into_element()
+}
+```
+
+- Call the provider hook once per component instance: you run the factory once, Freya provides the state through context, and unmounting the component disposes its scope (Freya drops hook values with the component), so the state's graph leaves with the UI. The hook returns the state. Read and write it directly from the owning component.
+- `use_reactive_state::<S, _>(read)` fetches S from context (panics when no ancestor provided that type) and runs `read` during render. Any tracked rsconnect read in that render subscribes the component through the remote, not just the reads inside that call: pull out S and read individual signals later in the same render and those subscribe too. Untracked reads don't.
+- Bounds: `S: Clone + 'static`, because Freya context stores values by type. `#[reactive]` handles clone as reference-count increments. Context identifies state by type: one provider per state type per component tree, and nesting a second provider of the same type shadows the first for its subtree.
 
 ## Gotchas
 

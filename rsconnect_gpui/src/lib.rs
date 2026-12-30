@@ -56,14 +56,22 @@
 //! - **View-local state:** signals or a `#[reactive]` struct as view fields.
 //!   A `#[reactive]` struct disposes its scope when the last handle drops, so
 //!   view-local state cleans up with the view. Raw signals created in a
-//!   constructor belong to the root scope; pair them with an explicit
-//!   [`rsconnect::scope`] disposed from a
-//!   [`Context::on_release`](gpui::Context::on_release) callback if you need
-//!   graph-level cleanup.
+//!   constructor belong to the root scope; providing one with
+//!   [`use_reactive_provider`] at construction puts it in a scope disposed
+//!   when the entity is released.
 //! - **State shared across views:** create one `#[reactive]` object and clone
 //!   its handle into every view that renders it. Cloning is a reference-count
 //!   increment; all clones point at one live object, and every view that reads
 //!   it in its render body redraws when the value changes.
+//! - **Component context:** embed children as [`ReactiveChild`] to record
+//!   their hierarchy edges while the parent renders. Provide a plain value
+//!   with [`use_provide_context`] and read it in a descendant with
+//!   [`use_consume`] or [`use_try_consume`].
+//! - **Provided reactive state:** call [`use_reactive_provider`] in an
+//!   ancestor to provide a [`rsconnect::ReactiveSetup`]'s state for the
+//!   subtree. Read it in a descendant with [`use_reactive_state`]. Any
+//!   tracked rsconnect read in that render subscribes the view, not just the
+//!   reads inside the call.
 //! - **Window-scoped state:** hold the reactive object in the window's root
 //!   view; it lives and dies with the window.
 //! - **App-wide state:** a gpui [`Global`](gpui::Global) holding a reactive
@@ -159,8 +167,14 @@
 #![deny(missing_docs)]
 
 mod binding;
+mod context;
+mod reactive_setup;
 pub mod resource;
 pub mod view;
 
+pub use context::{
+    ReactiveChild, link_component, use_consume, use_provide_context, use_try_consume,
+};
+pub use reactive_setup::{use_reactive_provider, use_reactive_state};
 pub use resource::{gpui_resource, gpui_spawner};
 pub use view::{ReactiveRender, ReactiveView};

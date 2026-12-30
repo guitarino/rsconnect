@@ -53,11 +53,145 @@ Hand the resulting `Entity<ReactiveView<V>>` to gpui like any other view. [`Reac
 
 `rsconnect` state composes with gpui ownership the way you would expect. Reactive-struct handles are cheap `Rc` clones and own their graph scopes:
 
-- **View-local state:** a `#[reactive]` struct as a field of the view. Its scope disposes when the last handle drops, so view-local state cleans up with the view.
+- **View-local state:** a `#[reactive]` struct as a field of the view. Its scope disposes when the last handle drops, so view-local state cleans up with the view. Raw signals, tuples, and resources have no scope of their own; [`use_reactive_provider`](#reactive-setup) called at construction gives them entity-scoped disposal.
 - **State shared across views:** create one reactive object and clone its handle into every view that renders it. Every subscribed view redraws when the value changes.
 - **Window-scoped state:** hold the reactive object in the window's root view; it lives and dies with the window.
 - **App-wide state:** a gpui `Global` holding a reactive handle works because both systems are single-threaded.
 - **Async state:** [`gpui_resource`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/resource.rs) drives rsconnect's `resource` from gpui's foreground executor; its `value` and `loading` signals re-render views as results arrive.
+
+## Context
+
+gpui does not track which view renders inside which, so record the hierarchy yourself: embed each child as a [`ReactiveChild`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/context.rs) in the parent's render body. The edge exists before the child renders, so you can read context from that descendant on its first frame. Provide a value to the subtree with [`use_provide_context`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/context.rs), and read the nearest provided value of a type in a descendant with [`use_consume`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/context.rs) or [`use_try_consume`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/context.rs):
+
+```rust
+use gpui::{div, prelude::*, Context, Window};
+use rsconnect_gpui::{ReactiveChild, ReactiveRender, ReactiveView, use_consume, use_provide_context};
+
+#[derive(Clone)]
+struct Theme(&'static str);
+
+struct Label;
+
+impl ReactiveRender for Label {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<ReactiveView<Self>>,
+    ) -> impl IntoElement {
+        // The nearest Theme provided above this component.
+        let theme = use_consume::<Theme, _>(cx);
+        div().child(format!("theme: {}", theme.0))
+    }
+}
+
+struct Panel {
+    label: ReactiveChild<Label>,
+}
+
+impl ReactiveRender for Panel {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<ReactiveView<Self>>,
+    ) -> impl IntoElement {
+        // Calling this every render stores the latest value for the subtree.
+        use_provide_context(Theme("dark"), cx);
+        div().child(self.label.clone())
+    }
+}
+
+fn setup(cx: &mut gpui::App) {
+    let label = cx.new(|_| ReactiveView::new(Label));
+    // Embedding the label as a ReactiveChild records the hierarchy edge
+    // while the panel renders.
+    let _panel = cx.new(|_| ReactiveView::new(Panel {
+        label: ReactiveChild::new(label),
+    }));
+}
+```
+
+Calling [`use_provide_context`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/context.rs) stores the value under that entity until it releases, so calling it from the render body re-provides the latest value on every render. Read the nearest provided value of a type in a descendant with [`use_consume`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/context.rs): you get the first matching value above the component, and the call panics when no ancestor provided that type. [`use_try_consume`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/context.rs) gives you `None` instead. You never read your own provided context through these calls. Use the value you provided directly.
+
+A plain value does not redraw a descendant: it reads the new value the next time it renders. To redraw descendants when state changes, provide reactive state with [`use_reactive_provider`](#reactive-setup) instead.
+
+Releasing the providing entity removes its context values and disposes its provided state. Reach for context when state belongs to a subtree and threading handles through constructors gets noisy. Clone handles instead when the sharing is flat and every participant already holds one.
+
+Avoid [`link_component`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/context.rs) unless you don't control the render tree: it records edges by hand for children that are plain gpui views or handles composed outside a render body.
+
+## Reactive setup
+
+Read [Context](#context) first: you provide reactive state through the same hierarchy you record there. Call [`use_reactive_provider`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/reactive_setup.rs) in an ancestor to provide a [`ReactiveSetup`](https://github.com/guitarino/rsconnect/tree/main/rsconnect/src/reactive_setup.rs)'s state for the subtree, and read slices of it in a descendant with [`use_reactive_state`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/src/reactive_setup.rs). Any tracked rsconnect read in the render body subscribes the view, not just the reads inside that call: pull out the state and read individual signals later in the same render and they subscribe too. A write from the provider re-renders every subscribed descendant:
+
+```rust
+use gpui::{div, prelude::*, Context, Window};
+use rsconnect::ReactiveSetup;
+use rsconnect_gpui::{
+    ReactiveChild, ReactiveRender, ReactiveView, use_reactive_provider, use_reactive_state,
+};
+use rsconnect_macros::reactive;
+
+#[reactive(counter)]
+struct Counter {
+    count: i32,
+}
+
+struct CountLabel;
+
+impl ReactiveRender for CountLabel {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<ReactiveView<Self>>,
+    ) -> impl IntoElement {
+        // Pull out the handle and read it below: any tracked rsconnect read
+        // in this render body subscribes the label, inside the call or after
+        // it.
+        let counter = use_reactive_state(|counter: &counter::Reactive| counter.clone(), cx);
+        div().child(format!("Count: {}", *counter.get_count()))
+    }
+}
+
+struct Panel {
+    label: ReactiveChild<CountLabel>,
+    counter: counter::Reactive,
+}
+
+impl ReactiveRender for Panel {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<ReactiveView<Self>>,
+    ) -> impl IntoElement {
+        div()
+            .child(
+                div()
+                    .id("increment")
+                    .child("Increment")
+                    // The write alone re-renders the label.
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.counter.change_count(|count| *count += 1);
+                    })),
+            )
+            .child(self.label.clone())
+    }
+}
+
+fn setup(cx: &mut gpui::App) {
+    let setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 0 }));
+    let label = cx.new(|_| ReactiveView::new(CountLabel));
+    // Provide the state at construction and hold it in the view. Read and
+    // write it directly from the panel. Embedding the label as a
+    // ReactiveChild records the hierarchy edge while the panel renders.
+    let _panel = cx.new(|cx| {
+        ReactiveView::new(Panel {
+            label: ReactiveChild::new(label),
+            counter: use_reactive_provider(&setup, cx),
+        })
+    });
+}
+```
+
+Call `use_reactive_provider` while constructing the entity or from its render body. You run the factory once per component and state type, and later calls for that type return clones of the same state. You can provide several different types on one component, each with its own slot. Build the setup outside the render body, wherever you create the entity. Build it inside a render body and the next render disposes the provided state along with that render's scope. Read and write the provided state directly from the component that provided it. When gpui releases the provider, its scope disposes, so a handle you cloned into another view stops working.
 
 ## Async resources
 
@@ -169,10 +303,10 @@ Each re-render replaces the previous effect, so an effect created in the body be
 
 ## Tests
 
-The integration tests in [`tests/`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/tests) run under two bootstraps:
+The integration tests in [`tests/`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/tests) compile into one binary, `00_run_suite`, so gpui builds once for the whole suite. They run under two bootstraps:
 
 - **Headless (default):** `cargo test` runs scenarios under gpui's `TestApp`, the real app, window, layout, and draw pipeline with no display required.
-- **Windowed (opt-in):** `cargo test --features windowed-tests` with `RSCONNECT_GPUI_WINDOWED=1` runs them in real windows through gpui's native backend. Both gates are required so plain `cargo test` never touches native code.
+- **Windowed (opt-in):** `RSCONNECT_GPUI_WINDOWED=1 cargo test -p rsconnect_gpui --features windowed-tests -- --test-threads=1` runs them in real windows through gpui's native backend. Both gates are required so plain `cargo test` never touches native code.
 
 ## Documentation
 

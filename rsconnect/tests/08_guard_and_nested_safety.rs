@@ -161,7 +161,7 @@ fn mid_change_replacement_is_blocked() {
 
 /// Two separately-held borrows mutate sequentially; their unchecked guards never
 /// coexist, so the exclusivity registry does not fire (last-write-wins). Handle
-/// lifetime is not enforced — only concurrent access is.
+/// lifetime is not enforced; only concurrent access is.
 #[test]
 fn sequential_borrows_are_not_exclusive() {
     let b = make_business();
@@ -270,7 +270,7 @@ fn unchecked_guard_blocks_regular_mutations() {
 
 /// An unchecked write is exclusive: creating it is rejected while a shared
 /// read guard is outstanding for the same node. samara allows stacked read
-/// borrows, so this was previously NOT caught — the guard would have aliased
+/// borrows, so this was previously NOT caught: the guard would have aliased
 /// the value through its raw pointer. The registry counts live read guards
 /// explicitly; the rejected attempt leaves no stale registry state.
 #[test]
@@ -315,8 +315,8 @@ fn unchecked_write_rejected_while_write_guard_held() {
 
 /// While an unchecked guard is outstanding, the public node-key constructors
 /// are rejected too: every guard path validates against the same borrow
-/// registry. (`SignalReadGuard::new*` previously succeeded here — samara allows
-/// stacked read borrows — aliasing the value through the guard's raw pointer.)
+/// registry. (`SignalReadGuard::new*` previously succeeded here; samara allows
+/// stacked read borrows, aliasing the value through the guard's raw pointer.)
 #[test]
 fn unchecked_guard_blocks_public_guard_constructors() {
     let s = signal(1u32);

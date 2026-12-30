@@ -22,6 +22,16 @@
 //!
 //! See the [crate README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md)
 //! for a full application example and the subscription details.
+//!
+//! You can own [`ReactiveSetup`](rsconnect::ReactiveSetup) state in a
+//! component with [`use_reactive_provider`] and read it in descendants with
+//! [`use_reactive_state`]: the hook runs your factory once per component
+//! instance, Freya provides the state through context, and unmounting the
+//! component disposes its scope.
+
+mod setup;
+
+pub use setup::{use_reactive_provider, use_reactive_state};
 
 use std::{
     cell::{Cell, RefCell},
@@ -356,7 +366,7 @@ mod tests {
     }
 
     /// `set_silent` applies the value without notifying: the mirror effect
-    /// must not run, so subscribers must not re-run — but the next notifying
+    /// must not run, so subscribers must not re-run, but the next notifying
     /// write must still deliver (and see the silently-set value).
     #[test]
     fn silent_set_does_not_notify_mirror() {
@@ -600,8 +610,8 @@ mod tests {
     /// Driven through the hooks directly so the mirror effects run
     /// synchronously on each write (under `rsconnect::run_action`, samara
     /// defers dependent effects until the batch ends, so the deferral is
-    /// only observable at the end — covered by
-    /// `run_action_flushes_once_with_final_state`).
+    /// only observable at the end, which `run_action_flushes_once_with_final_state`
+    /// covers).
     #[test]
     fn untrack_inside_run_action_still_batches() {
         let harness = Headless::new();
@@ -723,7 +733,7 @@ mod tests {
     /// Reads performed by rsconnect-internal effects must not leak a
     /// subscription into the surrounding Freya context: an rsconnect effect
     /// created inside a Freya effect body reads `b`, and changing `b` must
-    /// not re-run that Freya effect — while its legitimate tracked read of
+    /// not re-run that Freya effect, while its legitimate tracked read of
     /// `a` still does.
     #[test]
     fn internal_rsconnect_reads_do_not_leak_subscriptions() {

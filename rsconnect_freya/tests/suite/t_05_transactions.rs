@@ -4,14 +4,10 @@
 //! visible batching scenario plus every mechanics phase run with pacing in both
 //! tiers, and `verify` holds the real asserts.
 //!
-//! This file is a `harness = false` target: `main()` runs the scenario in the
-//! windowed tier (`RSCONNECT_FREYA_WINDOWED=1` and `--features windowed-tests`,
-//! on the main thread where winit builds event loops) or the headless tier
-//! (plain `cargo test`).
+//! This scenario runs inside the `00_run_suite` target, which spawns one
+//! subprocess per scenario; see `tests/common` for the tier mechanics.
 
-#![allow(dead_code)]
-
-mod common;
+use crate::common;
 
 use std::{
     cell::{Cell, RefCell},
@@ -27,7 +23,7 @@ struct Pair {
     b: i32,
 }
 
-fn transactions_scenario(ctx: common::Ctx) -> common::Scenario {
+pub(crate) fn transactions_scenario(ctx: common::Ctx) -> common::Scenario {
     let mut pair = pair::Reactive::new(Pair { a: 1, b: 2 });
 
     // UI: both fields rendered; the batched step must land as one update.
@@ -281,8 +277,4 @@ fn transactions_scenario(ctx: common::Ctx) -> common::Scenario {
         body,
         verify,
     }
-}
-
-fn main() {
-    common::run_scenario(transactions_scenario);
 }

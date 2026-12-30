@@ -1,5 +1,5 @@
 //! Shared test helpers: the headless Freya harness, the scenario contract,
-//! and the two tier entry points. Scenario logic lives in each test file;
+//! and the two tier entry points. Scenario logic lives in `tests/suite/`;
 //! this module only provides the plumbing every scenario needs.
 //!
 //! A scenario is written once and runs in whichever tier is selected:
@@ -9,9 +9,10 @@
 //!   that the pump re-polls; `Ctx::pace` yields between steps so observer
 //!   effects interleave and notification coalescing matches Freya's batching.
 //! - **Windowed** (`--features windowed-tests` with `RSCONNECT_FREYA_WINDOWED=1`):
-//!   each scenario file is itself a `harness = false` target, so its `main()`
-//!   runs on the process main thread, where winit allows an event loop to be
-//!   built. [`run_scenario`] picks this tier (or headless) from the env var and
+//!   the `00_run_suite` target is a `harness = false` parent runner that spawns
+//!   one fresh subprocess per scenario, so each runs on a process main thread,
+//!   where winit allows an event loop to be built, isolated from the others.
+//!   [`run_scenario`] picks this tier (or headless) from the env var and
 //!   the feature; the same body runs inside a real Freya event loop, the UI
 //!   renders the mirrored state, and `Ctx::pace` pauses long enough for each
 //!   change to be watched on screen. The window closes itself when the body
@@ -53,9 +54,8 @@ const HEADLESS_TIMEOUT: Duration = Duration::from_secs(30);
 const WATCHDOG_MARGIN: Duration = Duration::from_secs(300);
 
 /// Headless harness: registers `FREYA_REMOTE` and a global task pool on the
-/// current thread, and unregisters both on drop, so consecutive harnesses on
-/// one thread (as a `harness = false` `main()` runs them) each start from clean
-/// rsconnect/Freya thread-local state.
+/// current thread, and unregisters both on drop, so each scenario subprocess
+/// starts from clean rsconnect/Freya thread-local state.
 pub struct Harness {
     globals: GlobalContexts,
     tasks: GlobalTasks,
@@ -190,10 +190,10 @@ fn windowed_enabled() -> bool {
     env_set && cfg!(feature = "windowed-tests")
 }
 
-/// Run one scenario in the selected tier. This is what each scenario file's
-/// `main()` calls. The windowed tier must run on the process main thread
-/// (winit only builds event loops there), which a `harness = false` target's
-/// `main()` guarantees; headless runs on whatever thread calls it.
+/// Run one scenario in the selected tier. The suite runner (`00_run_suite`)
+/// calls this in a fresh subprocess per scenario. The windowed tier must run
+/// on the process main thread (winit only builds event loops there), which
+/// each child process guarantees; headless runs on whatever thread calls it.
 pub fn run_scenario(make: impl FnOnce(Ctx) -> Scenario) {
     if windowed_enabled() {
         run_windowed(make);

@@ -49,6 +49,8 @@
 //!   [`run_action`], [`batch`], [`start_batch`], [`end_batch`], [`untrack`],
 //!   [`trigger`]
 //! - Scopes: [`Scope`], [`scope`], [`scope_with`], [`scoped`], [`cleanup`]
+//! - Reactive setup: [`ReactiveSetup`] (a state factory bundled with scoped
+//!   mounting; the UI bindings tie its disposal to component/entity lifetimes)
 //! - Context: [`provide_context`], [`use_context`], [`has_context`], [`has_local_context`]
 //! - Async: [`Resource`], [`resource`], [`scoped_future`], [`ScopedFuture`],
 //!   [`ScopedTask`]
@@ -63,6 +65,7 @@ mod future;
 mod inert;
 mod observe;
 mod reactive_borrow;
+mod reactive_setup;
 mod reactive_source;
 mod readable;
 mod remote;
@@ -82,6 +85,7 @@ pub use future::{Resource, ScopedFuture, ScopedTask, resource, scoped_future};
 pub use inert::{InertSync, TypeIdentity};
 pub use observe::Observe;
 pub use reactive_borrow::{AsBorrow, ReactiveBorrowGuard, ReactiveUnsafeInner};
+pub use reactive_setup::ReactiveSetup;
 pub use reactive_source::ReactiveSource;
 pub use readable::Readable;
 pub use remote::{Remote, add_remote, remove_remote};

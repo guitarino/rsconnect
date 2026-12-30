@@ -1,6 +1,6 @@
 [package]
 name = "rsconnect_gpui"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 description = "GPUI bindings for rsconnect: signals-based reactive state in GPUI apps"
 license = "MIT"
@@ -12,7 +12,7 @@ readme = "README.md"
 
 [dependencies]
 gpui = "0.3.0"
-rsconnect = { version = "0.5.1", path = "../rsconnect" }
+rsconnect = { version = "0.5.2", path = "../rsconnect" }
 # Only compiled with `--features windowed-tests`; the feature set matches
 # gpui's README for desktop use, and wayland/x11 are inert on macOS/Windows.
 gpui_platform = { version = "0.3.0", optional = true, features = [
@@ -24,7 +24,7 @@ gpui_platform = { version = "0.3.0", optional = true, features = [
 [features]
 # Enables the windowed GUI test path: with this feature compiled in and
 # `RSCONNECT_GPUI_WINDOWED=1` set at run time, every GUI test in `tests/`
-# runs through a real gpui app (gpui_platform's native backends — xcb/
+# runs through a real gpui app (gpui_platform's native backends, xcb/
 # xkbcommon/fontconfig on Linux) instead of the headless TestApp harness.
 # Opt-in so headless environments, CI, and plain `cargo test` runs never
 # need them.
