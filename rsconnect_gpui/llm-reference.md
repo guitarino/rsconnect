@@ -4,8 +4,8 @@ GPUI bindings for rsconnect state. Implement `ReactiveRender` on a view type, wr
 
 ## Facts
 
-- Public surface: `ReactiveView<V>`, trait `ReactiveRender`, `gpui_resource`, `gpui_spawner`. Built against gpui 0.3. Single-threaded like rsconnect: handles are `!Send + !Sync` and everything lives on the main thread.
-- Pair with `rsconnect_macros`' `#[reactive]` structs for multi-signal state: field accessors plus scope-managed disposal. Raw signals work too.
+- Public surface: `ReactiveView<V>`, trait `ReactiveRender`, `gpui_resource`, `gpui_spawner`, the `ReactiveChild` wrapper (records hierarchy edges automatically during renders), and the component context functions `use_provide_context`, `use_consume`, `use_try_consume`, `use_reactive_provider`, `use_reactive_state`. Avoid `link_component` unless you don't control the render tree. Built against gpui 0.3. Single-threaded like rsconnect: handles are `!Send + !Sync` and everything lives on the main thread.
+- Pair with `rsconnect_macros`' `#[reactive]` structs for multi-signal state: field accessors plus scope-managed disposal. Raw signals work too; `use_reactive_provider` called at construction gives them entity-scoped disposal. Share state down a component tree with the context functions; share it across unrelated views by cloning handles.
 
 ## Complete example
 
@@ -42,6 +42,24 @@ let entity = cx.new(|_| ReactiveView::new(CounterView {
 - Notification: signal writes (`set`, `change_*`, `update`) notify the wrapper entity; gpui redraws it. No manual notify.
 - `ReactiveRender` requires `'static + Sized` (mirrors gpui's `Render`). `ReactiveView<V>` derefs to `V`, so `handle.read(cx)` gives direct field access.
 
+## Context
+
+gpui does not expose who renders inside whom, so you record the hierarchy. Embed each child as `ReactiveChild<V>` (`.child(self.handle.clone())` in the parent's render body): the embedding records the edge while the body runs, before the child renders, so you can read context from that descendant on its first frame. The wrapper derefs to the entity and converts to gpui's element exactly as the bare entity would. Edges persist for the entities' lifetime, and re-embedding or linking again re-parents. Lookups walk upward through the recorded edges, not the live render tree.
+
+- `use_provide_context(value, cx)` stores `value: T: Clone + 'static` under the calling entity until that entity releases. Calling it from the render body re-provides the latest value each render. A plain value does not redraw anyone: a descendant reads the new value on its next render. Provide changing state with `use_reactive_provider` when consumers must redraw on change.
+- `use_consume::<T, _>(cx)` returns the nearest ancestor-provided `T`. It panics, naming the type and the fix, when no ancestor provided that type. `use_try_consume` reports absence as `None`. You never read your own provided context through these calls; use the value or state you provided directly.
+- Cleanup: releasing an entity removes its registrations, and a lookup stops at a released ancestor, so you never read context through an entity that no longer exists.
+
+Avoid `link_component(&child, &parent)` unless you don't control the render tree: it records edges by hand for children outside the `ReactiveChild` path (plain gpui views, handles composed outside a render body).
+
+## Reactive setup
+
+Read Context first: you provide reactive state through the same hierarchy you record there.
+
+- Call `use_reactive_provider(&setup, cx)` in an ancestor to provide a `ReactiveSetup<S>` once per component and state type. You run the factory once, and later calls for that type return clones of the same state. Call it from a constructor or a render body. Build the setup outside the render tree: build it inside one and the next render disposes the provided state with that render's scope. Sharing one setup across components gives each its own instance. Raw signals, tuples, and resources have no scope of their own. Calling this at construction gives them an entity-scoped scope that lives as long as the view.
+- Read and write the returned state directly from the component that provided it. Read slices in a descendant with `use_reactive_state(|state| .., cx)`. Any tracked rsconnect read in the render body subscribes the view, not just the reads inside that call: pull out the state and read it later in the same render and those reads subscribe too. A write re-renders every subscribed view. It panics when no ancestor provided the state type. You can provide several states on one component, each in its own slot by type.
+- When gpui releases the provider, its scope disposes and any handle you cloned elsewhere stops working.
+
 ## Side effects in the render body
 
 - `rsconnect::effect` created in the body tracks its own reads and re-runs on them without re-rendering the view.
@@ -63,4 +81,6 @@ let entity = cx.new(|_| ReactiveView::new(CounterView {
 3. State that must persist across re-renders belongs on the view struct or an outer `Rc<Cell<..>>`; a nested effect is rebuilt fresh on every render, so anything created inside it resets.
 4. Reading a resource's `value` or `loading` in the render body is what makes the view reactive to fetch results; without the read nothing redraws.
 5. `render` receives `Context<ReactiveView<Self>>`; `cx.listener` callbacks get the deref'd view, so fields are reachable directly.
-6. Nothing crosses threads: build reactive state per window or app on the main thread.
+6. Raw signals created in a view constructor sit in the root scope and outlive the view. Provide them with `use_reactive_provider` at construction, or hold an explicit `rsconnect::scope` disposed from `Context::on_release`, when their lifetime should follow the view.
+7. Embedding a `ReactiveChild` in the parent's render body records its edge before the child runs, so you can read context from that descendant on its first frame. Embedding the bare entity records nothing. Link hand-linked children before the first frame that renders them: without an edge, lookups find nothing above the component and `use_consume` panics until the edges exist.
+8. Nothing crosses threads: build reactive state per window or app on the main thread.

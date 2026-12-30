@@ -1,13 +1,9 @@
 //! Basic propagation: rsconnect state changes re-run a Freya effect that read
 //! the state, and eager writes between notifications coalesce into one re-run.
-//! This file is a `harness = false` target: `main()` runs the scenario in the
-//! windowed tier (`RSCONNECT_FREYA_WINDOWED=1` + `--features windowed-tests`,
-//! on the main thread where winit builds event loops) or the headless tier
-//! (plain `cargo test`).
+//! This scenario runs inside the `00_run_suite` target, which spawns one
+//! subprocess per scenario; see `tests/common` for the tier mechanics.
 
-#![allow(dead_code)]
-
-mod common;
+use crate::common;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -19,7 +15,7 @@ struct Counter {
     count: i32,
 }
 
-fn counter_scenario(ctx: common::Ctx) -> common::Scenario {
+pub(crate) fn counter_scenario(ctx: common::Ctx) -> common::Scenario {
     let mut counter = counter::Reactive::new(Counter { count: 0 });
 
     // UI: the mirrored value rendered through Freya itself. The tracked read
@@ -74,8 +70,4 @@ fn counter_scenario(ctx: common::Ctx) -> common::Scenario {
         body,
         verify,
     }
-}
-
-fn main() {
-    common::run_scenario(counter_scenario);
 }

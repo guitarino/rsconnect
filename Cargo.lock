@@ -5712,7 +5712,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "assert_no_alloc",
  "futures",
@@ -5722,7 +5722,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect_freya"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "freya",
  "futures-util",
@@ -5733,7 +5733,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect_gpui"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "gpui",
  "gpui_platform",

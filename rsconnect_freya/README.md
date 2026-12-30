@@ -101,20 +101,80 @@ let frozen = untrack(|| *counter.get_count());
 
 `untrack` suspends tracking in rsconnect and Freya together. The context that reads this way never goes dirty, so UI built on it renders once and stays put.
 
+## Reactive setup
+
+Own a piece of state in one component and hand it to your descendants with `use_reactive_provider`:
+
+```rust
+use freya::prelude::*;
+use rsconnect::ReactiveSetup;
+use rsconnect_freya::{FREYA_REMOTE, use_reactive_provider, use_reactive_state};
+use rsconnect_macros::reactive;
+
+#[reactive(counter)]
+struct Counter {
+    count: i32,
+}
+
+#[derive(PartialEq)]
+struct CounterLabel;
+
+impl Component for CounterLabel {
+    fn render(&self) -> impl IntoElement {
+        // Any tracked rsconnect read in this render subscribes the component,
+        // inside the call or after it.
+        let counter = use_reactive_state::<counter::Reactive, _>(|counter| counter.clone());
+        label().text(format!("Count: {}", *counter.get_count()))
+    }
+}
+
+fn main() {
+    rsconnect::add_remote(FREYA_REMOTE);
+
+    let setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 0 }));
+
+    launch(LaunchConfig::new().with_window(WindowConfig::new(move || {
+        // You own the state for this window: Freya creates it once,
+        // provides it to descendants, and disposes it when the window
+        // closes.
+        let counter = use_reactive_provider(&setup);
+        rect()
+            .child(CounterLabel)
+            .child(
+                Button::new()
+                    .on_press({
+                        let counter = counter.clone();
+                        move |_| {
+                            let mut counter = counter.clone();
+                            counter.change_count(|count| *count += 1);
+                        }
+                    })
+                    .child("Increment"),
+            )
+    })));
+}
+```
+
+Call `use_reactive_provider` in the component that should own the state. You run the setup's factory once per component instance, Freya provides the state to every descendant through context, and unmounting the component disposes its scope: signals, computeds, effects, and resources the factory created stop running and leave the graph, which `rsconnect::count()` can verify. The hook returns the state, so read and write it directly from the owning component, as the Increment button does. The state type must be `Clone` because Freya context stores values by type. `#[reactive]` handles clone as reference-count increments.
+
+`use_reactive_state` fetches the state from context and runs your reader on it during render. Any tracked rsconnect read in that render subscribes the component through the remote, not just the reads inside that call: pull out the state and read individual signals later in the same render and they subscribe too. `CounterLabel` re-renders when `count` changes. Untracked reads opt out the same way they do everywhere else in the binding.
+
+Context identifies state by type: one provider per state type per component tree, and nesting a second provider of the same type shadows the first for its subtree. Plain `use_provide_context` and `use_consume` still work when you only want to pass a handle around, with no ownership or disposal (see State patterns below).
+
 ## State patterns
 
 Reactive-struct handles are cheap `Rc` clones, and each object owns its graph scope:
 
 - **Window state:** create the object before `launch` and clone the handle into the window's closure, as the example above does. Every clone points at one live object.
-- **Shared state:** clone the handle into every component that renders it. All subscribed renders, effects, and tasks update when the value changes. Child components can receive the handle through Freya context: provide it with `use_provide_context` and read it with `use_consume::<counter::Reactive>()`.
+- **Shared state:** clone the handle into every component that renders it. All subscribed renders, effects, and tasks update when the value changes. Child components can receive the handle through Freya context: provide it with `use_provide_context` and read it with `use_consume::<counter::Reactive>()`, or let `use_reactive_provider` own it and `use_reactive_state` hand it out (see [Reactive setup](#reactive-setup)).
 - **Disposal:** dropping the last handle disposes the object's scope and tears down its mirrored remote signals. The rsconnect graph returns to its baseline, which `rsconnect::count()` can verify.
 
 ## Tests
 
-The integration tests in [`tests/`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/tests) run under two bootstraps:
+The integration tests in [`tests/`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/tests) compile into one suite binary, `00_run_suite`, whose runner spawns a fresh process per scenario so nothing leaks between them. They run under two bootstraps:
 
 - **Headless (default):** `cargo test` runs the scenarios against a harness that drives Freya's global tasks directly, with no window and no GPU.
-- **Windowed (opt-in):** `RSCONNECT_FREYA_WINDOWED=1 cargo test --features windowed-tests` runs the same scenarios in real windows through winit, so you can watch each change land on screen. Both gates are required so plain `cargo test` never touches native code.
+- **Windowed (opt-in):** `RSCONNECT_FREYA_WINDOWED=1 cargo test -p rsconnect_freya --features windowed-tests -- --test-threads=1` runs the same scenarios in real windows through winit, so you can watch each change land on screen. Both gates are required so plain `cargo test` never touches native code.
 
 ## Documentation
 

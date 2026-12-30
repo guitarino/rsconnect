@@ -585,6 +585,48 @@ assert_eq!(count(), baseline); // the graph is back to its baseline
 
 A scope that is never disposed still gets cleaned up when its thread ends: `on_cleanup` callbacks fire while the reactive system is still alive, so write them to be safe at thread exit. Misuse panics rather than corrupting memory. The underlying engine detects use-after-dispose, borrow conflicts, and dependency cycles with explicit panic messages in debug and release builds, and debug builds also track creation locations.
 
+### Reactive setup
+
+Applications own state the way they own views: create it once, hand it out, and tear its graph down when the UI goes away. `ReactiveSetup` bundles a state factory with scoped mounting, so that pattern has one home in `rsconnect` itself:
+
+```rust
+use rsconnect::{ReactiveSetup, effect};
+use rsconnect_macros::{reactive, reactive_derived};
+
+#[reactive(counter, counter_derived)]
+struct Counter {
+    count: i32,
+}
+
+#[reactive_derived(counter_derived, counter)]
+trait CounterDerived {
+    fn doubled(&self) -> i32 {
+        *self.get_count() * 2
+    }
+}
+
+let setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 0 }));
+let (mut counter, scope) = setup.mount();
+
+effect({
+    let counter = counter.clone();
+    move || println!("doubled: {}", *counter.get_doubled())
+});
+// LOGS: doubled: 0
+
+counter.change_count(|count| *count += 21);
+// LOGS: doubled: 42
+
+scope.dispose(); // the state and everything its factory built leave the graph
+```
+
+Each `mount` runs the factory inside a fresh scope that owns everything the state is built from: signals, computeds, effects, nested scopes, and resources. Disposing the returned scope tears all of it down at once. Each mount hangs off the scope that was ambient when the setup was constructed, normally the root outside any tracking context, so disposing an enclosing effect never purges mounted state and mounting from inside a render body stays safe. The recorded parent is a node key valid only on the thread that built the setup, so construct it at init and mount on that thread. Cloning a setup shares the factory, so one bundle hands out as many independent instances as you need.
+
+The UI bindings wire that disposal to component and view lifetimes, so application state cleans up with the UI that owns it:
+
+- [Freya](https://github.com/freya-rs/freya): [`use_reactive_provider`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md) lets a component own a setup's state and provide it to descendants; `use_reactive_state` reads it back with subscriptions. The scope disposes when the component unmounts.
+- [GPUI](https://github.com/zed-industries/gpui): [`use_reactive_provider`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md) creates state scoped to a view entity, disposed when gpui releases it. A component context layer shares mounted state or plain values down a component hierarchy: `ReactiveChild` records each edge automatically while the parent renders, and provide/consume hooks read the nearest provided value.
+
 ### Context
 
 Context is typed, scope-aware dependency injection. `provide_context` offers a value in the current scope, visible to all child scopes; `use_context` walks up the parent chain and returns `Option<T>`. One value per type at a time: re-providing the same type overwrites the previous one. It is a comfortable way to share configuration or services across a tree of reactive objects.
@@ -999,6 +1041,16 @@ Runs pending cleanup for the reactive system.
 #### `on_cleanup(f)`
 
 Registers a callback fired at the end of the current execution session: in a scope, at disposal, in reverse registration order; in an effect, at the end of each run and on disposal. Panics outside any reactive scope. Callbacks should be safe to run at thread exit, since undisposed graphs are cleaned up when their thread ends.
+
+### Reactive setup
+
+#### `ReactiveSetup::new(create) -> ReactiveSetup<S>`
+
+Bundles a state factory: `create: Fn() -> S` runs once per `mount`, inside a fresh scope. `ReactiveSetup<S>` is `Clone`; cloning shares the factory, so one bundle hands out many independent instances. The factory also stays available for testing state logic in isolation: call `mount` as many times as you need.
+
+#### `mount(&self) -> (S, Scope)`
+
+Creates the state inside a fresh scope and hands it back with the scope that owns it. Everything the factory built (signals, computeds, effects, nested scopes, resources) belongs to that scope: `Scope::dispose` tears the state and its whole graph down. The caller's location is recorded as the scope's creation location. The UI bindings call `mount` for you and tie the disposal to component and view lifetimes (see [Reactive setup](#reactive-setup) above).
 
 ### Context
 

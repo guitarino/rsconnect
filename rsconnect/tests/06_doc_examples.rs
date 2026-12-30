@@ -355,6 +355,47 @@ mod ex_scope {
     }
 }
 
+mod ex_reactive_setup {
+    use rsconnect::{ReactiveSetup, count, effect};
+    use rsconnect_macros::{reactive, reactive_derived};
+
+    #[reactive(counter, counter_derived)]
+    struct Counter {
+        count: i32,
+    }
+
+    #[reactive_derived(counter_derived, counter)]
+    trait CounterDerived {
+        fn doubled(&self) -> i32 {
+            *self.get_count() * 2
+        }
+    }
+
+    #[test]
+    fn reactive_setup() {
+        let baseline = count();
+        let setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 0 }));
+        let (mut counter, scope) = setup.mount();
+
+        effect({
+            let counter = counter.clone();
+            move || println!("doubled: {}", *counter.get_doubled())
+        });
+
+        assert!(count().0 > baseline.0, "the mounted graph grew");
+
+        counter.change_count(|count| *count += 21);
+        assert_eq!(*counter.get_doubled(), 42);
+
+        let during = count();
+        scope.dispose();
+        assert!(
+            count().0 < during.0,
+            "the mount scope took its nodes with it"
+        );
+    }
+}
+
 mod ex_context {
     use rsconnect::{provide_context, scope, use_context};
 

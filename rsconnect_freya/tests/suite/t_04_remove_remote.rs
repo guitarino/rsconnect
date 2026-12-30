@@ -4,15 +4,10 @@
 //! asserts: the visible phase narration runs in the window, the thread-safety
 //! mechanics run synchronously in `verify`, in both tiers.
 //!
-//! This file is a `harness = false` target: `main()` runs the scenario in the
-//! windowed tier (`RSCONNECT_FREYA_WINDOWED=1` and `--features windowed-tests`,
-//! on the main thread where winit builds event loops) or the headless tier
-//! (plain `cargo test`). One scenario per file, so the windowed tier always
-//! builds exactly one winit event loop per process.
+//! This scenario runs inside the `00_run_suite` target, which spawns one
+//! subprocess per scenario; see `tests/common` for the tier mechanics.
 
-#![allow(dead_code)]
-
-mod common;
+use crate::common;
 
 use std::{
     cell::{Cell, RefCell},
@@ -36,7 +31,7 @@ fn lines_to_ui(lines: Vec<String>) -> freya::prelude::Element {
     rect.padding(24.0).into_element()
 }
 
-fn remove_remote_scenario(ctx: common::Ctx) -> common::Scenario {
+pub(crate) fn remove_remote_scenario(ctx: common::Ctx) -> common::Scenario {
     let mut mirrored = counter::Reactive::new(Counter { count: 0 });
 
     // Phase narration lives in a Freya-native State (not rsconnect state):
@@ -188,8 +183,4 @@ fn remove_remote_scenario(ctx: common::Ctx) -> common::Scenario {
         body,
         verify,
     }
-}
-
-fn main() {
-    common::run_scenario(remove_remote_scenario);
 }

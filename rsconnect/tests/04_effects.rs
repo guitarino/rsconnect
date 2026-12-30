@@ -351,7 +351,7 @@ fn disposing_outer_effect_disposes_nested_effect() {
 
     // The inner effect re-runs on its OWN dependency (the derived value).
     // An effect's cleanup callbacks fire at the end of each execution
-    // session — re-runs included — so the previous session tears down
+    // session, re-runs included, so the previous session tears down
     // before the new one sets up.
     b.change_b(|v| *v = 300);
 

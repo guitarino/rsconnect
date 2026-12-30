@@ -24,8 +24,9 @@
 //! - A weak entity handle used as a liveness probe: once the view is gone, the
 //!   binding disposes itself instead of notifying a dead entity.
 //! - A gpui release listener ([`Context::on_release`](gpui::Context::on_release))
-//!   that disposes the current effect and removes the registry entry when the
-//!   view entity is released, so the reactive graph returns to its baseline.
+//!   that disposes the current effect, removes the registry entry, and drops
+//!   any component-context registrations when the view entity is released, so
+//!   the reactive graph returns to its baseline.
 //!
 //! # Notification transport
 //!
@@ -130,6 +131,11 @@ fn create_binding<V: 'static>(cx: &mut Context<V>, entity_id: EntityId) -> Effec
                 binding.effect.dispose();
             }
         });
+        // The entity's component-context registrations (hierarchy edge,
+        // provided values, provided state scopes) go with it. Idempotent
+        // with the context module's own release listener when the entity
+        // provided state.
+        crate::context::release_registrations(entity_id);
     });
 
     let binding = Binding {

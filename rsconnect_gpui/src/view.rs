@@ -136,6 +136,10 @@ impl<V: ReactiveRender + 'static> Render for ReactiveView<V> {
         // `binding` module).
         let effect = crate::binding::binding_for(cx, cx.entity_id());
         let _guard = effect.enter_context();
+        // Publish this component as the one rendering: a [`ReactiveChild`]
+        // embedded in the body records its hierarchy edge against this
+        // entity while the body runs.
+        let _published = crate::context::publish_current_component(cx);
         // Qualified call: a view type that also implements gpui's `Render`
         // would otherwise make `self.0.render(...)` ambiguous.
         ReactiveRender::render(&mut self.0, window, cx)
