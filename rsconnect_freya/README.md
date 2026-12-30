@@ -37,9 +37,8 @@ fn main() {
             .child(
                 Button::new()
                     .on_press({
-                        let counter = counter.clone();
+                        let mut counter = counter.clone();
                         move |_| {
-                            let mut counter = counter.clone();
                             counter.change_count(|count| *count += 1);
                         }
                     })
@@ -143,9 +142,8 @@ fn main() {
             .child(
                 Button::new()
                     .on_press({
-                        let counter = counter.clone();
+                        let mut counter = counter.clone();
                         move |_| {
-                            let mut counter = counter.clone();
                             counter.change_count(|count| *count += 1);
                         }
                     })

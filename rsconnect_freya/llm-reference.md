@@ -35,9 +35,8 @@ fn main() {
         rect()
             .child(label().text(format!("Count: {count}, doubled: {doubled}")))
             .child(Button::new().on_press({
-                let counter = counter.clone();
+                let mut counter = counter.clone();
                 move |_| {
-                    let mut counter = counter.clone();
                     counter.change_count(|c| *c += 1); // the write alone re-renders
                 }
             }).child("Increment"))
