@@ -46,7 +46,7 @@ impl ReactiveRender for SharedCounterView {
 
 fn shared_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
     Box::pin(async move {
-        let state = shared_state::Reactive::new(SharedState { count: 0 });
+        let mut state = shared_state::Reactive::new(SharedState { count: 0 });
 
         let render_count_a = Rc::new(Cell::new(0usize));
         let render_count_b = Rc::new(Cell::new(0usize));
@@ -111,8 +111,7 @@ fn shared_scenario(cx: &mut AsyncApp) -> ScenarioFuture<'_> {
             })
             .map_err(|err: String| err)?;
 
-        let mut shared = state.clone();
-        shared.change_count(|count| *count = 7);
+        state.change_count(|count| *count = 7);
 
         if notified_a.get() < 1 || notified_b.get() < 1 {
             return Err(format!(
