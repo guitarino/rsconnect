@@ -88,6 +88,15 @@ struct Panel {
     label: ReactiveChild<Label>,
 }
 
+impl Panel {
+    fn new(cx: &mut Context<ReactiveView<Self>>) -> Self {
+        let label = cx.new(|_| ReactiveView::new(Label));
+        Self {
+            label: ReactiveChild::new(label),
+        }
+    }
+}
+
 impl ReactiveRender for Panel {
     fn render(
         &mut self,
@@ -101,12 +110,7 @@ impl ReactiveRender for Panel {
 }
 
 fn setup(cx: &mut gpui::App) {
-    let label = cx.new(|_| ReactiveView::new(Label));
-    // Embedding the label as a ReactiveChild records the hierarchy edge
-    // while the panel renders.
-    let _panel = cx.new(|_| ReactiveView::new(Panel {
-        label: ReactiveChild::new(label),
-    }));
+    let _panel = cx.new(|cx| ReactiveView::new(Panel::new(cx)));
 }
 ```
 
@@ -156,6 +160,17 @@ struct Panel {
     counter: counter::Reactive,
 }
 
+impl Panel {
+    fn new(cx: &mut Context<ReactiveView<Self>>) -> Self {
+        let label = cx.new(|_| ReactiveView::new(CountLabel));
+        let setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 0 }));
+        Self {
+            label: ReactiveChild::new(label),
+            counter: use_reactive_provider(&setup, cx),
+        }
+    }
+}
+
 impl ReactiveRender for Panel {
     fn render(
         &mut self,
@@ -177,17 +192,7 @@ impl ReactiveRender for Panel {
 }
 
 fn setup(cx: &mut gpui::App) {
-    let setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 0 }));
-    let label = cx.new(|_| ReactiveView::new(CountLabel));
-    // Provide the state at construction and hold it in the view. Read and
-    // write it directly from the panel. Embedding the label as a
-    // ReactiveChild records the hierarchy edge while the panel renders.
-    let _panel = cx.new(|cx| {
-        ReactiveView::new(Panel {
-            label: ReactiveChild::new(label),
-            counter: use_reactive_provider(&setup, cx),
-        })
-    });
+    let _panel = cx.new(|cx| ReactiveView::new(Panel::new(cx)));
 }
 ```
 
