@@ -97,7 +97,7 @@ Some reads shouldn't subscribe. The signal-level untracked variants (`peek`, `ge
 
 ```rust
 // Inside a view update or effect, with the counter from the example above:
-let frozen = untrack(|| *counter.get_count());
+let frozen = rsconnect::untrack(|| *counter.get_count());
 ```
 
 `untrack` suspends tracking in rsconnect and Floem together, through Floem's own tracking suspension. The context that reads this way never goes dirty, so UI built on it renders once and stays put.

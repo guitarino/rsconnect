@@ -97,7 +97,7 @@ fn main() {
 
 1. Register before creating state, per thread. State created earlier, or while the remote is removed, has no mirrored remote signal: reads still work but nothing subscribes. Re-adding mirrors only state created after it.
 2. Keep the app's `floem` dependency inside the 0.3 range so cargo resolves one reactive runtime copy. Two copies mean thread-local mirrored remote signals that never reach the app's contexts.
-3. Each mirror owns a dedicated `floem_reactive::Scope`. Disposal reclaims the signal and its subscriptions and returns the rsconnect graph to baseline (`rsconnect::count()` verifies); nothing leaks per node the way global-state mirrors can.
+3. Each mirror owns a dedicated `floem_reactive::Scope`. Disposal reclaims the signal and its subscriptions and returns the rsconnect graph to baseline (`rsconnect::count()` verifies), so nothing accumulates per node.
 4. Writes from event handlers (`on_click` and friends) notify at the end of the current callback or batch, or immediately when no callback is running. No flush call is needed.
 5. No executor helper ships with this crate. `rsconnect::resource` and `scoped_future` take a user-provided spawner: drive them from a Floem effect, a `floem::Timer`, or any single-threaded executor you control.
 6. Handles never cross threads. Each thread registers the remote and builds its own state. The workspace README's Threads section covers the snapshot-and-rebuild pattern.

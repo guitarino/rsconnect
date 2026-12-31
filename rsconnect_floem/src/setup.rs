@@ -146,6 +146,10 @@ impl Drop for Mount {
 ///         let again = use_reactive_provider(&setup);
 ///         assert_eq!(*again.get_count(), 1);
 ///     });
+///
+///     // Disposing the scope drops the holder signal, which disposes the
+///     // mount's whole graph.
+///     scope.dispose();
 /// }
 /// ```
 pub fn use_reactive_provider<S: Clone + 'static>(setup: &ReactiveSetup<S>) -> S {
@@ -237,6 +241,8 @@ pub fn use_reactive_provider<S: Clone + 'static>(setup: &ReactiveSetup<S>) -> S 
 ///             assert_eq!(count, 2);
 ///         });
 ///     });
+///
+///     parent.dispose();
 /// }
 /// ```
 pub fn use_reactive_state<S: Clone + 'static, T>(read: impl FnOnce(&S) -> T) -> T {

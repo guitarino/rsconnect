@@ -138,15 +138,14 @@ impl Drop for InternalRead {
 }
 
 fn create_signal(key: NodeKey) {
-    // The mirror effect runs immediately below and can re-enter this hook,
-    // and a computed getter can run user code that reaches it again.
+    // The mirror effect runs immediately below, and a computed getter can
+    // run user code that creates or disposes nodes: either can re-enter these
+    // hooks. Build everything outside any map borrow so re-entrancy never
+    // borrows the mirrors map twice.
     let already = MIRRORS.try_with(|mirrors| mirrors.borrow().contains_key(&key));
     if already.unwrap_or(false) {
         return;
     }
-    // Build everything outside any map borrow: the mirror effect runs
-    // immediately, and a computed getter can run user code that creates
-    // nodes, which would re-enter these hooks.
     //
     // The mirror is a unit-payload signal: Floem notifies subscribers on
     // every write regardless of the value, so the payload carries change
@@ -332,10 +331,10 @@ fn run_action(f: &dyn Fn()) {
 /// while it was registered.
 ///
 /// The mirrors live in thread-local storage, like rsconnect's graph and
-/// Floem's runtime, and handles never cross threads. In an app, create state
-/// on the thread that runs the event loop: Floem's unsync signals belong to
-/// that thread, and the binding panics if another thread tries to mirror
-/// state there.
+/// Floem's runtime, and handles are neither `Send` nor `Sync`: every thread
+/// registers the remote and creates its own state. In an app, create state on
+/// the thread that runs the event loop, because Floem's unsync signals belong
+/// to that thread.
 pub const FLOEM_REMOTE: rsconnect::Remote = rsconnect::Remote {
     create_signal,
     read_signal,
