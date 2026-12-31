@@ -7,7 +7,7 @@
 //! notifies the view's gpui entity, which redraws it.
 //! Reads are re-collected on every render, so a view only stays subscribed to
 //! what its *latest* render actually read; branches that stop reading a value
-//! stop depending on it, exactly like [`rsconnect`]'s dynamic dependency
+//! stop depending on it, exactly like [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s dynamic dependency
 //! tracking.
 //!
 //! # How the binding works

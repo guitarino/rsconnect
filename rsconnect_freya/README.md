@@ -1,6 +1,6 @@
 # rsconnect_freya
 
-This crate binds [`rsconnect`]'s signals-based reactive state to [Freya](https://github.com/freya-rs/freya) apps. Register `FREYA_REMOTE` with `rsconnect::add_remote` once per thread, before you create any state. Every signal, computed, or reactive-struct read inside a Freya component render, effect, or task then subscribes that context to the value. When the value changes, the component re-renders or the effect re-runs. You never have to write a notify call or manage a subscription.
+This crate binds [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s signals-based reactive state to [Freya](https://github.com/freya-rs/freya) apps. Register `FREYA_REMOTE` with `rsconnect::add_remote` once per thread, before you create any state. Every signal, computed, or reactive-struct read inside a Freya component render, effect, or task then subscribes that context to the value. When the value changes, the component re-renders or the effect re-runs. You never have to write a notify call or manage a subscription.
 
 ```rust
 use freya::prelude::*;

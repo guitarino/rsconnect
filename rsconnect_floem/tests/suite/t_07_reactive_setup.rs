@@ -1,7 +1,9 @@
-//! Reactive setup: a provider mounted in a floem scope serves state to
-//! consumers in its subtree, a nested provider shadows the ancestor for its
-//! own subtree, and disposing the providing scope tears every mount's graph
-//! down — the thread's graph returns to its pre-scenario baseline.
+//! Reactive setup: the provider and consumer hooks run inside view
+//! construction in the windowed tier and inside the providing scope in the
+//! headless tier, the way an app's views do. A nested provider shadows the
+//! ancestor for its subtree, and disposing the providing scope tears every
+//! mount's graph down — the thread's graph returns to its pre-scenario
+//! baseline.
 
 use crate::common;
 
@@ -12,73 +14,129 @@ use rsconnect::ReactiveSetup;
 use rsconnect_floem::{use_reactive_provider, use_reactive_state};
 use rsconnect_macros::reactive;
 
+#[cfg(feature = "windowed-tests")]
+use floem::prelude::*;
+
 #[reactive(counter)]
 struct Counter {
     count: i32,
 }
 
-pub(crate) fn reactive_setup_scenario(_ctx: common::Ctx) -> common::Scenario {
+/// The two hooks an app calls in its views, in the order views call them:
+/// `use_reactive_provider` in the root view position owns the state for the
+/// subtree, and `use_reactive_state` in a descendant position reads the same
+/// provided state. The observer effect records every value the consumer's
+/// state delivers, so the headless tier can assert on it; `mounted` hands
+/// the provider's handle to the steps for direct writes.
+///
+/// Both tiers call this. The windowed tier wraps it in real views to show
+/// them; the headless tier has no `floem` dependency to build views with, so
+/// it runs the hooks inside the providing scope, which is the context view
+/// construction provides anyway.
+fn provide_and_consume(
+    setup: &ReactiveSetup<counter::Reactive>,
+    observed: Rc<RefCell<Vec<i32>>>,
+    mounted: &Rc<RefCell<Option<counter::Reactive>>>,
+) -> counter::Reactive {
+    // Provider hook, in the root view position.
+    let counter = use_reactive_provider(setup);
+    *mounted.borrow_mut() = Some(counter.clone());
+
+    // Consumer hook, in the descendant view position.
+    let consumer = use_reactive_state(|counter: &counter::Reactive| counter.clone());
+    let log = observed.clone();
+    Effect::new(move |_| {
+        log.borrow_mut().push(*consumer.get_count());
+    });
+
+    counter
+}
+
+/// The windowed tier's view: the hooks above run inside real view
+/// construction, and the subtree shows the provided state with a button that
+/// writes it.
+#[cfg(feature = "windowed-tests")]
+fn app_view(
+    setup: &ReactiveSetup<counter::Reactive>,
+    observed: Rc<RefCell<Vec<i32>>>,
+    mounted: &Rc<RefCell<Option<counter::Reactive>>>,
+) -> impl IntoView {
+    let counter = provide_and_consume(setup, observed, mounted);
+
+    let display = counter.clone();
+    Stack::vertical()
+        .children((
+            Label::new(move || format!("Provided count: {}", *display.get_count())),
+            Button::new().children("Increment").on_click({
+                let mut counter = counter.clone();
+                move |_| {
+                    counter.change_count(|count| *count += 1);
+                }
+            }),
+        ))
+        .style(|s| s.size_full().items_center().justify_center().gap(10))
+}
+
+pub(crate) fn reactive_setup_scenario(ctx: common::Ctx) -> common::Scenario {
     // Nothing exists on this thread yet: this is the baseline to return to.
     let baseline = rsconnect::count();
 
     let setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 0 }));
     let scope = Scope::new();
     let observed = Rc::new(RefCell::new(Vec::new()));
-
-    // Mount the provider and a consuming effect in the providing scope. The
-    // effect reads through `use_reactive_state` on every run, so it
-    // subscribes like any other tracked read.
-    let counter = scope.enter(|| {
-        let mounted = use_reactive_provider(&setup);
-        let log = observed.clone();
-        Effect::new(move |_| {
-            let count = use_reactive_state(|counter: &counter::Reactive| *counter.get_count());
-            log.borrow_mut().push(count);
-        });
-        mounted
-    });
+    let mounted: Rc<RefCell<Option<counter::Reactive>>> = Rc::new(RefCell::new(None));
 
     #[cfg(feature = "windowed-tests")]
     let ui = Box::new({
-        use floem::{IntoView, views::Label};
-        let counter = counter.clone();
-        move || {
-            // The label closure takes its own handle per build: a nested
-            // `move` closure would otherwise consume the outer capture and
-            // make the factory `FnOnce`.
-            let counter = counter.clone();
-            Label::new(move || format!("Provided count: {}", *counter.get_count())).into_any()
-        }
+        let setup = setup.clone();
+        let observed = observed.clone();
+        let mounted = Rc::clone(&mounted);
+        move || app_view(&setup, observed.clone(), &mounted).into_any()
     });
 
-    let steps: Vec<Box<dyn FnMut()>> = vec![
-        Box::new({
-            let mut counter = counter.clone();
-            move || {
-                counter.change_count(|count| *count = 1);
-            }
-        }),
-        // A child scope provides its own state of the same type: consumers in
-        // that subtree see the shadow, the ancestor keeps its own.
-        Box::new({
-            let shadow_setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 50 }));
-            let outer = counter.clone();
+    let mut steps: Vec<Box<dyn FnMut()>> = Vec::new();
+    if !ctx.windowed() {
+        // The windowed tier builds the view at launch; headless builds the
+        // hooks' context here, in the providing scope.
+        steps.push(Box::new({
+            let setup = setup.clone();
+            let observed = observed.clone();
+            let mounted = Rc::clone(&mounted);
             move || {
                 scope.enter(|| {
-                    let child = scope.create_child();
-                    child.enter(|| {
-                        let _shadow = use_reactive_provider(&shadow_setup);
-                        let seen = use_reactive_state(|c: &counter::Reactive| *c.get_count());
-                        assert_eq!(seen, 50, "the nested provider should shadow the ancestor");
-                    });
-                    assert_eq!(*outer.get_count(), 1, "the ancestor keeps its own state");
+                    provide_and_consume(&setup, observed.clone(), &mounted);
                 });
             }
-        }),
-        // Teardown: disposing the providing scope drops every mount, shadow
-        // included, and the graph must return to its baseline.
-        Box::new(move || scope.dispose()),
-    ];
+        }));
+    }
+    steps.push(Box::new({
+        let mounted = Rc::clone(&mounted);
+        move || {
+            let mut counter = mounted.borrow().clone().expect("the view to be built");
+            counter.change_count(|count| *count = 1);
+        }
+    }));
+    // A child scope provides its own state of the same type: consumers in
+    // that subtree see the shadow, the ancestor keeps its own.
+    steps.push(Box::new({
+        let shadow_setup = ReactiveSetup::new(|| counter::Reactive::new(Counter { count: 50 }));
+        let outer = mounted.clone();
+        move || {
+            scope.enter(|| {
+                let child = scope.create_child();
+                child.enter(|| {
+                    let _shadow = use_reactive_provider(&shadow_setup);
+                    let seen = use_reactive_state(|c: &counter::Reactive| *c.get_count());
+                    assert_eq!(seen, 50, "the nested provider should shadow the ancestor");
+                });
+                let outer = outer.borrow().clone().expect("the view to be built");
+                assert_eq!(*outer.get_count(), 1, "the ancestor keeps its own state");
+            });
+        }
+    }));
+    // Teardown: disposing the providing scope drops every mount, shadow
+    // included, and the graph must return to its baseline.
+    steps.push(Box::new(move || scope.dispose()));
 
     let verify = Box::new(move || {
         assert_eq!(*observed.borrow(), vec![0, 1]);

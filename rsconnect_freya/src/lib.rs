@@ -1,6 +1,6 @@
 //! # rsconnect_freya
 //!
-//! Freya bindings for [`rsconnect`]'s signals-based reactive state. Register
+//! Freya bindings for [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s signals-based reactive state. Register
 //! [`FREYA_REMOTE`] with [`rsconnect::add_remote`] before you create any
 //! state. The binding then gives every signal and computed a mirrored remote
 //! signal: a unit-payload Freya [`State`] standing in for the rsconnect node.

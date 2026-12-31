@@ -1,6 +1,6 @@
 //! # rsconnect_floem
 //!
-//! Floem bindings for [`rsconnect`]'s signals-based reactive state. Register
+//! Floem bindings for [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s signals-based reactive state. Register
 //! [`FLOEM_REMOTE`] with [`rsconnect::add_remote`] before you create any
 //! state, and every read of your signals, computeds, and `#[reactive]` structs
 //! inside a Floem view closure, effect, or event handler subscribes that

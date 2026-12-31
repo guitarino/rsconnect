@@ -163,8 +163,10 @@ fn run_windowed(make: impl FnOnce(Ctx) -> Scenario) {
     rsconnect::remove_remote(FLOEM_REMOTE);
 }
 
-/// Run step `index`, then schedule the next one [`STEP_DELAY`] later. When
-/// every step has run, quit the application.
+/// Run step `index` after a [`STEP_DELAY`] tick, then schedule the next one.
+/// When every step has run, quit the application. Every step runs on a timer
+/// tick inside the event loop, so the window's views are already built when
+/// the first step lands.
 #[cfg(feature = "windowed-tests")]
 fn schedule_steps(steps: StepChain, index: Rc<Cell<usize>>) {
     use floem::{Application, Timer};
@@ -174,9 +176,11 @@ fn schedule_steps(steps: StepChain, index: Rc<Cell<usize>>) {
         Application::quit();
         return;
     }
-    steps.borrow_mut()[i]();
-    index.set(i + 1);
-    Timer::after(STEP_DELAY, move || schedule_steps(steps, index));
+    Timer::after(STEP_DELAY, move || {
+        steps.borrow_mut()[i]();
+        index.set(i + 1);
+        schedule_steps(steps, index);
+    });
 }
 
 #[cfg(not(feature = "windowed-tests"))]

@@ -1,6 +1,6 @@
 //! # rsconnect_gpui
 //!
-//! GPUI bindings for [`rsconnect`]'s signals-based reactive state: implement
+//! GPUI bindings for [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s signals-based reactive state: implement
 //! [`ReactiveRender`] on your view type, and every signal, computed, or
 //! reactive-struct read inside its render body subscribes the view. When those
 //! values change, the view redraws itself; you write no `cx.notify()` call and
