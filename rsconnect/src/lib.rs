@@ -55,7 +55,7 @@
 //! - Async: [`Resource`], [`resource`], [`scoped_future`], [`ScopedFuture`],
 //!   [`ScopedTask`]
 //! - Introspection: [`NodeKey`], [`LinkKey`], [`Location`], [`count`],
-//!   [`serialize`] (with the `serde` feature)
+//!   `serialize` (with the `serde` feature)
 
 mod computed;
 mod context;

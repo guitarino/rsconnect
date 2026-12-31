@@ -76,7 +76,7 @@ impl<T> ReactiveBorrowGuard<T> {
 /// Unsafe access boundary over the signal handle held by a borrow type.
 ///
 /// Implemented by every macro-generated `ReactiveBorrow`; the only caller
-/// of `get_inner` is the [`change_reactive_inner_field!`] macro, which the
+/// of `get_inner` is the [`change_reactive_inner_field!`](crate::change_reactive_inner_field) macro, which the
 /// `rsconnect_macros` reactive attribute emits for the borrow type's field
 /// change methods. Nothing else should implement or call it.
 pub trait ReactiveUnsafeInner<T> {
@@ -94,7 +94,7 @@ pub trait ReactiveUnsafeInner<T> {
 
 /// The only safe way to change a nested reactive object's field through a
 /// borrow type: reaches the object via the unsafe
-/// [`ReactiveUnsafeInner::get_inner`] + [`Signal::get_mut_unchecked`] pair,
+/// [`ReactiveUnsafeInner::get_inner`] + [`crate::Signal::get_mut_unchecked`] pair,
 /// then calls the object's own (safe, notifying) field change method.
 ///
 /// Used internally by the `rsconnect_macros` reactive attribute; not
