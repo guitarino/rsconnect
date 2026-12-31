@@ -6470,7 +6470,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "assert_no_alloc",
  "futures",
@@ -6480,7 +6480,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect_floem"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "floem",
  "floem_reactive",
@@ -6490,7 +6490,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect_freya"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "freya",
  "futures-util",
@@ -6501,7 +6501,7 @@ dependencies = [
 
 [[package]]
 name = "rsconnect_gpui"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "gpui",
  "gpui_platform",

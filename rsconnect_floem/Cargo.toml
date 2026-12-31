@@ -1,6 +1,6 @@
 [package]
 name = "rsconnect_floem"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 description = "Floem bindings for rsconnect: signals-based reactive state in Floem apps"
 license = "MIT"
@@ -16,7 +16,7 @@ readme = "README.md"
 # apps add `floem` themselves, and cargo resolves one shared floem_reactive
 # because every hook is thread-local and both sides must agree on one runtime.
 floem_reactive = "0.3"
-rsconnect = { version = "0.5.2", path = "../rsconnect" }
+rsconnect = { version = "0.5.3", path = "../rsconnect" }
 # Only compiled with `--features windowed-tests`, which the integration
 # suite's windowed tier uses to build real floem windows and views. Headless
 # builds, headless tests, and CI never enable it, so they pull in no GUI
