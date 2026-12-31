@@ -2,67 +2,88 @@
 //!
 //! Floem bindings for [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s signals-based reactive state. Register
 //! [`FLOEM_REMOTE`] with [`rsconnect::add_remote`] before you create any
-//! state, and every read of your signals, computeds, and `#[reactive]` structs
-//! inside a Floem view closure, effect, or event handler subscribes that
-//! context to the value. When the value changes, the view updates or the
-//! effect re-runs. You never have to write a notify call or manage a
-//! subscription by hand. Reads and writes stay ordinary rsconnect calls.
+//! state, on every thread that uses reactive state. Every signal, computed, or
+//! `#[reactive]` struct read inside a Floem view closure, effect, or event
+//! handler subscribes that context to the value. When the value changes, the
+//! view updates or the effect re-runs. You never have to write a notify call or
+//! manage a subscription by hand. Reads and writes stay ordinary rsconnect
+//! calls.
 //!
-//! ```
-//! use floem_reactive::Effect;
+//! The example below is the full app from the crate README. This crate's
+//! `floem` dependency is optional, so cargo does not compile this block as a
+//! doctest; the windowed integration tier builds this same view shape in a
+//! real window (scenario `t_07`).
+//!
+//! ```rust,ignore
+//! use floem::prelude::*;
 //! use rsconnect_floem::FLOEM_REMOTE;
-//! use rsconnect_macros::reactive;
+//! use rsconnect_macros::{reactive, reactive_derived};
 //!
-//! #[reactive(counter)]
+//! #[reactive(counter, counter_derived)]
 //! struct Counter {
 //!     count: i32,
+//! }
+//!
+//! #[reactive_derived(counter_derived, counter)]
+//! trait CounterDerived {
+//!     fn doubled(&self) -> i32 {
+//!         *self.get_count() * 2
+//!     }
 //! }
 //!
 //! fn main() {
 //!     // Register before creating any rsconnect state, on every thread that uses it.
 //!     rsconnect::add_remote(FLOEM_REMOTE);
 //!
-//!     let mut counter = counter::Reactive::new(Counter { count: 0 });
+//!     let counter = counter::Reactive::new(Counter { count: 0 });
 //!
-//!     // A tracked read inside a Floem effect subscribes that effect to the value.
-//!     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-//!     Effect::new({
-//!         // Clone the handles the closure needs, shadowing the outer ones.
-//!         let counter = counter.clone();
-//!         let log = seen.clone();
-//!         move |_| log.borrow_mut().push(*counter.get_count())
+//!     Application::launch(move || {
+//!         Stack::horizontal()
+//!             .children((
+//!                 Button::new()
+//!                     .children("Increment")
+//!                     .on_click({
+//!                         let mut counter = counter.clone();
+//!                         move |_| {
+//!                             counter.change_count(|count| *count += 1);
+//!                         }
+//!                     }),
+//!                 Label::new(move || {
+//!                     // Tracked reads subscribe this label to both values.
+//!                     format!(
+//!                         "Count: {}, doubled: {}",
+//!                         *counter.get_count(),
+//!                         *counter.get_doubled()
+//!                     )
+//!                 }),
+//!             ))
+//!             .style(|s| s.size_full().items_center().justify_center().gap(10))
 //!     });
-//!
-//!     // The write propagates on its own: the effect above runs again and sees 1.
-//!     counter.change_count(|count| *count += 1);
-//!     assert_eq!(*seen.borrow(), vec![0, 1]);
-//!
-//!     rsconnect::remove_remote(FLOEM_REMOTE);
 //! }
 //! ```
 //!
-//! The binding gives every signal and computed a mirrored remote signal: a
-//! unit-payload Floem [`RwSignal`](floem_reactive::RwSignal) standing in for
-//! the rsconnect node. When rsconnect changes a value, the binding writes the
-//! node's mirror inside rsconnect's propagation, and Floem notifies whatever
-//! subscribed. Views update and effects re-run at the end of the current
-//! callback or batch, or immediately when no callback is running, so repeated
-//! writes between two runs coalesce into a single re-run with the final value.
+//! The window reads `count` and its derived value `doubled`. Clicking Increment
+//! writes `count` through rsconnect. The binding then updates each node's
+//! mirrored remote signal, a unit-payload Floem [`RwSignal`](floem_reactive::RwSignal)
+//! standing in for the node, and Floem re-renders the label once with the new
+//! values. Views update and effects re-run at the end of the current callback
+//! or batch, or immediately when no callback is running, so repeated writes
+//! between two runs coalesce into a single re-run with the final value.
+//! `rsconnect::run_action` defers mirror writes until the outermost action
+//! completes, then flushes them in one Floem batch, so subscribers run once
+//! with the final state.
 //!
-//! Tracked reads forward through the remote, so they subscribe. Untracked
-//! reads (`peek`, `get_untracked`, and reads inside [`rsconnect::untrack`])
-//! opt out. [`rsconnect::run_action`] defers mirror writes until the outermost
-//! action completes, then flushes them in one Floem batch, so subscribers run
-//! once with the final state.
+//! Tracked reads forward through the remote, so they subscribe. Untracked reads
+//! (`peek`, `get_untracked`, and reads inside [`rsconnect::untrack`]) opt out.
 //!
 //! For state shared down a view hierarchy, [`use_reactive_provider`] mounts a
-//! [`rsconnect::ReactiveSetup`]'s state and provides it for the current
-//! scope's subtree; [`use_reactive_state`] reads slices of it in descendants,
-//! subscribing them like any other tracked read. Disposing the providing
-//! scope tears the state's whole graph down.
+//! [`rsconnect::ReactiveSetup`]'s state and provides it for the current scope's
+//! subtree; [`use_reactive_state`] reads slices of it in descendants,
+//! subscribing them like any other tracked read. Disposing the providing scope
+//! tears the state's whole graph down.
 //!
 //! See the [crate README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_floem/README.md)
-//! for a full windowed application example and the subscription details.
+//! for installation and the subscription details.
 
 use std::{
     cell::{Cell, RefCell},
