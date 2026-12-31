@@ -57,11 +57,13 @@ run_action(|| {
 
 ### Integrations with UI libraries
 
-`rsconnect` also provides and maintains an integration between our reactive signals / structs and UI libraries:
+`rsconnect` also provides and maintains integrations between our reactive signals / structs and UI libraries:
 
-- [GPUI](https://github.com/zed-industries/gpui): [`rsconnect_gpui`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md) binds rsconnect state to GPUI views, where render bodies subscribe automatically and redraw when the values they read change, with no manual notify.
-- [Freya](https://github.com/freya-rs/freya): [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md) mirrors rsconnect state into Freya components. Register its remote before creating state, and reads inside component renders, effects, and tasks subscribe automatically, with no manual notify.
-- [Floem](https://github.com/lapce/floem): [`rsconnect_floem`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_floem/README.md) mirrors rsconnect state into Floem views. Register its remote before creating state, and reads inside view closures, effects, and event handlers subscribe automatically, with no manual notify.
+- [GPUI](https://github.com/zed-industries/gpui): [`rsconnect_gpui`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md)
+- [Freya](https://github.com/freya-rs/freya): [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md)
+- [Floem](https://github.com/lapce/floem): [`rsconnect_floem`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_floem/README.md)
+
+In every binding, reads made from views, components, or render bodies subscribe to your state automatically, and you never write a notify call. Each crate's README shows a full rendered example.
 
 ## Use reactive structures for your state!
 
