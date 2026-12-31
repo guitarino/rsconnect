@@ -164,9 +164,10 @@ fn run_windowed(make: impl FnOnce(Ctx) -> Scenario) {
 }
 
 /// Run step `index` after a [`STEP_DELAY`] tick, then schedule the next one.
-/// When every step has run, quit the application. Every step runs on a timer
-/// tick inside the event loop, so the window's views are already built when
-/// the first step lands.
+/// After the last step, hold the window open one more step interval so the
+/// final change renders and can be watched before quitting. Every step runs
+/// on a timer tick inside the event loop, so the window's views are already
+/// built when the first step lands.
 #[cfg(feature = "windowed-tests")]
 fn schedule_steps(steps: StepChain, index: Rc<Cell<usize>>) {
     use floem::{Application, Timer};
@@ -179,7 +180,11 @@ fn schedule_steps(steps: StepChain, index: Rc<Cell<usize>>) {
     Timer::after(STEP_DELAY, move || {
         steps.borrow_mut()[i]();
         index.set(i + 1);
-        schedule_steps(steps, index);
+        if i + 1 >= steps.borrow().len() {
+            Timer::after(STEP_DELAY, Application::quit);
+        } else {
+            schedule_steps(steps, index);
+        }
     });
 }
 
