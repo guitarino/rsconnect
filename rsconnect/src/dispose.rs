@@ -105,7 +105,13 @@ pub(crate) fn dispose_node(node: samara_signals::NodeKey) {
     if SHUTTING_DOWN.with(|flag| flag.get()) {
         return;
     }
-    DISPOSE_STATE.with(|state| {
+    // try_with: a disposal can arrive after DISPOSE_STATE has been destroyed
+    // but before the thread-exit cleanup runs, when a reactive handle owned by
+    // another runtime's thread-local (a #[reactive] struct captured in a Floem
+    // effect closure, say) drops during thread teardown. The exit cleanup runs
+    // afterwards and disposes every node anyway, so skipping here loses
+    // nothing; touching the destroyed state would panic mid-drop and abort.
+    let _ = DISPOSE_STATE.try_with(|state| {
         let mut node = node;
         loop {
             {
@@ -127,5 +133,5 @@ pub(crate) fn dispose_node(node: samara_signals::NodeKey) {
                 None => return,
             }
         }
-    })
+    });
 }
