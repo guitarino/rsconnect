@@ -1,12 +1,15 @@
 //! Remote teardown: removing the remote tears every mirror down, and writes
 //! to the removed state notify nobody — before, during, or after re-adding
-//! the remote. State created *after* the re-add mirrors like normal.
+//! the remote. State created *after* the re-add mirrors like normal. The
+//! window shows both states side by side: the old counter freezes at its
+//! last value when the remote goes down, and the fresh one appears once the
+//! re-add step creates it.
 
 use crate::common;
 
 use std::{cell::RefCell, rc::Rc};
 
-use floem_reactive::Effect;
+use floem_reactive::{Effect, RwSignal, SignalUpdate};
 use rsconnect_floem::FLOEM_REMOTE;
 use rsconnect_macros::reactive;
 
@@ -18,16 +21,31 @@ struct Counter {
 pub(crate) fn remove_remote_scenario(_ctx: common::Ctx) -> common::Scenario {
     let counter = counter::Reactive::new(Counter { count: 0 });
 
+    // The window's second label reads the fresh state from this slot once the
+    // re-add step fills it; headless never reads it.
+    let slot: RwSignal<Option<counter::Reactive>> = RwSignal::new(None);
+
     #[cfg(feature = "windowed-tests")]
     let ui = Box::new({
-        use floem::{IntoView, views::Label};
+        use floem::prelude::*;
         let counter = counter.clone();
         move || {
-            // The label closure takes its own handle per build: a nested
+            // The label closures take their own handles per build: a nested
             // `move` closure would otherwise consume the outer capture and
             // make the factory `FnOnce`.
             let counter = counter.clone();
-            Label::new(move || format!("Count: {}", *counter.get_count())).into_any()
+            Stack::horizontal()
+                .children((
+                    // Old state: freezes at its last value when the remote goes down.
+                    Label::new(move || format!("old: {}", *counter.get_count())),
+                    // Fresh state: appears when the re-add step fills the slot.
+                    Label::new(move || match slot.get() {
+                        Some(fresh) => format!("fresh: {}", *fresh.get_count()),
+                        None => String::from("fresh: (waiting)"),
+                    }),
+                ))
+                .style(|s| s.size_full().items_center().justify_center().gap(20))
+                .into_any()
         }
     });
 
@@ -66,6 +84,8 @@ pub(crate) fn remove_remote_scenario(_ctx: common::Ctx) -> common::Scenario {
                     let log = log.clone();
                     move |_| log.borrow_mut().push(*observer.get_count())
                 });
+                // Hand the fresh state to the window's second label.
+                slot.set(Some(fresh.clone()));
                 fresh.change_count(|count| *count = 11);
             }
         }),
