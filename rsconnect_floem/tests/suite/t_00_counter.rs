@@ -33,11 +33,11 @@ pub(crate) fn counter_scenario(_ctx: common::Ctx) -> common::Scenario {
     // Observer effect: records every value the state delivers. The effect's
     // first pass runs now and records the initial value.
     let observed = Rc::new(RefCell::new(Vec::new()));
-    {
+    Effect::new({
         let counter = counter.clone();
         let log = observed.clone();
-        Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-    }
+        move |_| log.borrow_mut().push(*counter.get_count())
+    });
 
     let steps: Vec<Box<dyn FnMut()>> = vec![
         Box::new({

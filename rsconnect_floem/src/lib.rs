@@ -26,13 +26,12 @@
 //!
 //!     // A tracked read inside a Floem effect subscribes that effect to the value.
 //!     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-//!     {
-//!         // Clone the handles the closure needs into its own scope, shadowing
-//!         // the outer ones.
+//!     Effect::new({
+//!         // Clone the handles the closure needs, shadowing the outer ones.
 //!         let counter = counter.clone();
 //!         let log = seen.clone();
-//!         Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-//!     }
+//!         move |_| log.borrow_mut().push(*counter.get_count())
+//!     });
 //!
 //!     // The write propagates on its own: the effect above runs again and sees 1.
 //!     counter.change_count(|count| *count += 1);
@@ -444,11 +443,11 @@ mod tests {
         let _harness = Harness::new();
         let mut counter = counter::Reactive::new(Counter { count: 0 });
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let counter = counter.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-        }
+            move |_| log.borrow_mut().push(*counter.get_count())
+        });
 
         counter.change_count(|count| *count = 1);
         counter.change_count(|count| *count += 1);
@@ -461,11 +460,11 @@ mod tests {
         let _harness = Harness::new();
         let mut counter = counter::Reactive::new(Counter { count: 0 });
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let counter = counter.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-        }
+            move |_| log.borrow_mut().push(*counter.get_count())
+        });
 
         Effect::batch(|| {
             counter.change_count(|count| *count = 1);
@@ -481,11 +480,11 @@ mod tests {
         let _harness = Harness::new();
         let mut counter = counter::Reactive::new(Counter { count: 0 });
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let counter = counter.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-        }
+            move |_| log.borrow_mut().push(*counter.get_count())
+        });
 
         rsconnect::run_action(|| {
             counter.change_count(|count| *count = 1);
@@ -504,10 +503,10 @@ mod tests {
         // action closures can touch the node without borrow conflicts.
         let sig = rsconnect::signal(0);
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(sig.get()));
-        }
+            move |_| log.borrow_mut().push(sig.get())
+        });
 
         (FLOEM_REMOTE.run_action)(&|| {
             assert_eq!(batch_depth(), 1);
@@ -534,17 +533,17 @@ mod tests {
         let _harness = Harness::new();
         let mut pair = pair::Reactive::new(Pair { a: 0, b: 0 });
         let runs = Rc::new(Cell::new(0usize));
-        {
+        Effect::new({
             let pair = pair.clone();
             let runs = runs.clone();
-            Effect::new(move |_| {
+            move |_| {
                 // Untracked read of `a`: subscribes nothing.
                 rsconnect::untrack(|| *pair.get_a());
                 // Tracked read of `b`: subscribes.
                 let _ = *pair.get_b();
                 runs.set(runs.get() + 1);
-            });
-        }
+            }
+        });
 
         pair.change_a(|a| *a = 1);
         assert_eq!(runs.get(), 1);
@@ -559,22 +558,22 @@ mod tests {
         let floem_signal = RwSignal::new(0);
         let untracked_runs = Rc::new(Cell::new(0usize));
         let tracked_runs = Rc::new(Cell::new(0usize));
-        {
+        Effect::new({
             let runs = untracked_runs.clone();
-            Effect::new(move |_| {
+            move |_| {
                 // Suspended in both systems: this read subscribes nothing.
                 rsconnect::untrack(|| floem_signal.get());
                 runs.set(runs.get() + 1);
-            });
-        }
-        {
+            }
+        });
+        Effect::new({
             let runs = tracked_runs.clone();
-            Effect::new(move |_| {
+            move |_| {
                 // Control: the same read without untrack subscribes.
                 let _ = floem_signal.get();
                 runs.set(runs.get() + 1);
-            });
-        }
+            }
+        });
 
         floem_signal.set(1);
 
@@ -597,11 +596,11 @@ mod tests {
         // Floem's tracking suspension was restored by its drop guard, so a new
         // effect still subscribes and re-runs normally.
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let counter = counter.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-        }
+            move |_| log.borrow_mut().push(*counter.get_count())
+        });
         counter.change_count(|count| *count += 1);
         assert_eq!(*seen.borrow(), vec![0, 1]);
     }
@@ -611,11 +610,11 @@ mod tests {
         let _harness = Harness::new();
         let mut counter = counter::Reactive::new(Counter { count: 0 });
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let counter = counter.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-        }
+            move |_| log.borrow_mut().push(*counter.get_count())
+        });
 
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             rsconnect::run_action(|| {
@@ -644,10 +643,10 @@ mod tests {
         // need `Copy` handles to touch the node.
         let sig = rsconnect::signal(0);
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(sig.get()));
-        }
+            move |_| log.borrow_mut().push(sig.get())
+        });
 
         // Direct hook calls on both levels: this test pins the hook's own
         // nesting and panic semantics, without samara's batch deferring the
@@ -685,14 +684,14 @@ mod tests {
         });
 
         let runs = Rc::new(Cell::new(0usize));
-        {
+        Effect::new({
             let a = a.clone();
             let runs = runs.clone();
-            Effect::new(move |_| {
+            move |_| {
                 let _ = *a.get_count(); // Tracked Floem read: subscribes.
                 runs.set(runs.get() + 1);
-            });
-        }
+            }
+        });
         assert_eq!(runs.get(), 1);
 
         // Internal read only: the Floem effect must not subscribe to `b`.
@@ -710,10 +709,10 @@ mod tests {
         let target = counter::Reactive::new(Counter { count: 0 });
 
         let writer_runs = Rc::new(Cell::new(0usize));
-        {
+        Effect::new({
             let (source, target, writer_runs) =
                 (source.clone(), target.clone(), writer_runs.clone());
-            Effect::new(move |_| {
+            move |_| {
                 let value = *source.get_count();
                 writer_runs.set(writer_runs.get() + 1);
                 // Writing rsconnect state from a Floem effect: `Effect::new`
@@ -722,14 +721,14 @@ mod tests {
                 // re-trigger this effect, which never reads `target`.
                 let mut target = target.clone();
                 target.change_count(|count| *count = value + 1);
-            });
-        }
+            }
+        });
 
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let (target, log) = (target.clone(), seen.clone());
-            Effect::new(move |_| log.borrow_mut().push(*target.get_count()));
-        }
+            move |_| log.borrow_mut().push(*target.get_count())
+        });
 
         source.change_count(|count| *count = 5);
 
@@ -748,11 +747,11 @@ mod tests {
         assert_eq!(mirror_count(), 3);
 
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let pair = pair.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*pair.get_b()));
-        }
+            move |_| log.borrow_mut().push(*pair.get_b())
+        });
 
         rsconnect::run_action(move || {
             // Staged for a mirror that is about to die...
@@ -776,11 +775,11 @@ mod tests {
         assert_eq!(mirror_count(), 1);
 
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let counter = counter.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-        }
+            move |_| log.borrow_mut().push(*counter.get_count())
+        });
         counter.change_count(|count| *count = 1);
         assert_eq!(*seen.borrow(), vec![0, 1]);
 
@@ -794,11 +793,11 @@ mod tests {
         rsconnect::add_remote(FLOEM_REMOTE);
         let mut other = counter::Reactive::new(Counter { count: 10 });
         let other_seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let other = other.clone();
             let log = other_seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*other.get_count()));
-        }
+            move |_| log.borrow_mut().push(*other.get_count())
+        });
         other.change_count(|count| *count = 11);
         assert_eq!(*other_seen.borrow(), vec![10, 11]);
 
@@ -835,10 +834,10 @@ mod tests {
 
         let (live, _live_scope) = rsconnect::scope_with(|| rsconnect::signal(10));
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(live.get()));
-        }
+            move |_| log.borrow_mut().push(live.get())
+        });
 
         // Stage a write for the dead key as if disposal had raced the flush.
         PENDING_WRITES.with(|pending| {
@@ -859,11 +858,11 @@ mod tests {
         assert_eq!(mirror_count(), 2);
 
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let boxed = boxed.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*boxed.get_area()));
-        }
+            move |_| log.borrow_mut().push(*boxed.get_area())
+        });
         assert_eq!(*seen.borrow(), vec![4]);
 
         boxed.change_width(|width| *width = 5);
@@ -880,12 +879,12 @@ mod tests {
         let handle = std::thread::spawn(|| {
             rsconnect::add_remote(FLOEM_REMOTE);
             let mut counter = counter::Reactive::new(Counter { count: 0 });
-            {
+            Effect::new({
                 let counter = counter.clone();
-                Effect::new(move |_| {
+                move |_| {
                     let _ = *counter.get_count();
-                });
-            }
+                }
+            });
             counter.change_count(|count| *count += 1);
             // No cleanup on purpose: the remote, mirrors and effect all die
             // with the thread.
@@ -921,12 +920,12 @@ mod tests {
         let (sig, sig_scope) = rsconnect::scope_with(|| rsconnect::signal(0));
 
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let log = seen.clone();
-            Effect::new(move |_| {
+            move |_| {
                 log.borrow_mut().push(sig.get());
-            });
-        }
+            }
+        });
         assert_eq!(*seen.borrow(), vec![0]);
 
         sig.set_silent(99);
@@ -958,16 +957,16 @@ mod tests {
         let (tracked, tracked_scope) = rsconnect::scope_with(|| rsconnect::signal(10));
 
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let log = seen.clone();
-            Effect::new(move |_| {
+            move |_| {
                 log.borrow_mut().push((
                     untracked.get_untracked(),
                     *untracked.peek(),
                     tracked.get(),
                 ));
-            });
-        }
+            }
+        });
         assert_eq!(*seen.borrow(), vec![(0, 0, 10)]);
 
         // Changes to the untracked signal alone must not re-run the effect.
@@ -996,15 +995,15 @@ mod tests {
         let mut counter = counter::Reactive::new(Counter { count: 0 });
 
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let counter = counter.clone();
             let log = seen.clone();
-            Effect::new(move |_| {
+            move |_| {
                 rsconnect::run_action(|| {
                     log.borrow_mut().push(*counter.get_count());
                 });
-            });
-        }
+            }
+        });
         assert_eq!(*seen.borrow(), vec![0]);
 
         counter.change_count(|count| *count = 1);
@@ -1025,11 +1024,11 @@ mod tests {
         let mut probe = probe::Reactive::new(Probe { seed: 1 });
 
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let probe = probe.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*probe.get_doubled()));
-        }
+            move |_| log.borrow_mut().push(*probe.get_doubled())
+        });
         assert_eq!(*seen.borrow(), vec![2]);
 
         // The getter ran inside propagation and inside the tracked read; the
@@ -1100,11 +1099,11 @@ mod tests {
         );
 
         let seen = Rc::new(RefCell::new(Vec::new()));
-        {
+        Effect::new({
             let counter = counter.clone();
             let log = seen.clone();
-            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-        }
+            move |_| log.borrow_mut().push(*counter.get_count())
+        });
         let reads_after_subscribe = MOCK.with(|mock| mock.borrow().1);
         assert!(reads_after_subscribe > 0, "the mock saw forwarded reads");
 

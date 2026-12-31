@@ -38,11 +38,11 @@ pub(crate) fn computed_scenario(_ctx: common::Ctx) -> common::Scenario {
     });
 
     let observed = Rc::new(RefCell::new(Vec::new()));
-    {
+    Effect::new({
         let boxed = boxed.clone();
         let log = observed.clone();
-        Effect::new(move |_| log.borrow_mut().push(*boxed.get_area()));
-    }
+        move |_| log.borrow_mut().push(*boxed.get_area())
+    });
     let graph = Rc::new(RefCell::new(Vec::new()));
 
     let steps: Vec<Box<dyn FnMut()>> = vec![

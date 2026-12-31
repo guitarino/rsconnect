@@ -44,9 +44,11 @@ fn provide_and_consume(
 
     // Consumer hook, in the descendant view position.
     let consumer = use_reactive_state(|counter: &counter::Reactive| counter.clone());
-    let log = observed.clone();
-    Effect::new(move |_| {
-        log.borrow_mut().push(*consumer.get_count());
+    Effect::new({
+        let log = observed.clone();
+        move |_| {
+            log.borrow_mut().push(*consumer.get_count());
+        }
     });
 
     counter

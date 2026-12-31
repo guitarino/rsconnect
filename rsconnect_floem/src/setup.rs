@@ -423,10 +423,13 @@ mod tests {
         let scope = Scope::new();
         scope.enter(|| {
             let mut counter = use_reactive_provider(&setup);
-            let log = seen.clone();
-            Effect::new(move |_| {
-                let count = use_reactive_state(|counter: &counter::Reactive| *counter.get_count());
-                log.borrow_mut().push(count);
+            Effect::new({
+                let log = seen.clone();
+                move |_| {
+                    let count =
+                        use_reactive_state(|counter: &counter::Reactive| *counter.get_count());
+                    log.borrow_mut().push(count);
+                }
             });
 
             counter.change_count(|count| *count += 1);

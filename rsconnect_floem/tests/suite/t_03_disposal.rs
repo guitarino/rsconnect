@@ -36,16 +36,16 @@ pub(crate) fn disposal_scenario(_ctx: common::Ctx) -> common::Scenario {
 
     let seen_a = Rc::new(RefCell::new(Vec::new()));
     let seen_b = Rc::new(RefCell::new(Vec::new()));
-    {
+    Effect::new({
         let counter_a = counter_a.clone();
         let log = seen_a.clone();
-        Effect::new(move |_| log.borrow_mut().push(*counter_a.get_count()));
-    }
-    {
+        move |_| log.borrow_mut().push(*counter_a.get_count())
+    });
+    Effect::new({
         let counter_b = counter_b.clone();
         let log = seen_b.clone();
-        Effect::new(move |_| log.borrow_mut().push(*counter_b.get_count()));
-    }
+        move |_| log.borrow_mut().push(*counter_b.get_count())
+    });
     // Graph size around the disposal, recorded by the step that performs it.
     let graph = Rc::new(RefCell::new(Vec::new()));
 

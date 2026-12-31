@@ -32,15 +32,15 @@ pub(crate) fn untrack_scenario(_ctx: common::Ctx) -> common::Scenario {
     });
 
     let observed = Rc::new(RefCell::new(Vec::new()));
-    {
+    Effect::new({
         let pair = pair.clone();
         let log = observed.clone();
-        Effect::new(move |_| {
+        move |_| {
             let b = *pair.get_b();
             let a = rsconnect::untrack(|| *pair.get_a());
             log.borrow_mut().push((a, b));
-        });
-    }
+        }
+    });
 
     let steps: Vec<Box<dyn FnMut()>> = vec![
         // Untracked: no subscription, no re-run.

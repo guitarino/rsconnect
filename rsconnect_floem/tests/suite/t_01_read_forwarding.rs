@@ -33,11 +33,11 @@ pub(crate) fn read_forwarding_scenario(_ctx: common::Ctx) -> common::Scenario {
 
     // First observer: records every value from the moment it subscribes.
     let early_seen = Rc::new(RefCell::new(Vec::new()));
-    {
+    Effect::new({
         let counter = counter.clone();
         let log = early_seen.clone();
-        Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-    }
+        move |_| log.borrow_mut().push(*counter.get_count())
+    });
     // Second observer: created later, from inside a step.
     let late_seen = Rc::new(RefCell::new(Vec::new()));
 
@@ -61,9 +61,11 @@ pub(crate) fn read_forwarding_scenario(_ctx: common::Ctx) -> common::Scenario {
             move || {
                 // The inner effect takes its own handles: an `FnMut` body
                 // cannot move its captures out.
-                let counter = counter.clone();
-                let log = log.clone();
-                Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
+                Effect::new({
+                    let counter = counter.clone();
+                    let log = log.clone();
+                    move |_| log.borrow_mut().push(*counter.get_count())
+                });
             }
         }),
         Box::new({

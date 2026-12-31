@@ -33,11 +33,11 @@ pub(crate) fn remove_remote_scenario(_ctx: common::Ctx) -> common::Scenario {
 
     let old_seen = Rc::new(RefCell::new(Vec::new()));
     let later_seen = Rc::new(RefCell::new(Vec::new()));
-    {
+    Effect::new({
         let counter = counter.clone();
         let log = old_seen.clone();
-        Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-    }
+        move |_| log.borrow_mut().push(*counter.get_count())
+    });
 
     let steps: Vec<Box<dyn FnMut()>> = vec![
         Box::new({
@@ -61,9 +61,11 @@ pub(crate) fn remove_remote_scenario(_ctx: common::Ctx) -> common::Scenario {
             move || {
                 rsconnect::add_remote(FLOEM_REMOTE);
                 let mut fresh = counter::Reactive::new(Counter { count: 10 });
-                let observer = fresh.clone();
-                let log = log.clone();
-                Effect::new(move |_| log.borrow_mut().push(*observer.get_count()));
+                Effect::new({
+                    let observer = fresh.clone();
+                    let log = log.clone();
+                    move |_| log.borrow_mut().push(*observer.get_count())
+                });
                 fresh.change_count(|count| *count = 11);
             }
         }),

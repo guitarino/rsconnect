@@ -35,11 +35,11 @@ pub(crate) fn transactions_scenario(_ctx: common::Ctx) -> common::Scenario {
     });
 
     let observed = Rc::new(RefCell::new(Vec::new()));
-    {
+    Effect::new({
         let counter = counter.clone();
         let log = observed.clone();
-        Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
-    }
+        move |_| log.borrow_mut().push(*counter.get_count())
+    });
 
     let steps: Vec<Box<dyn FnMut()>> = vec![
         // One action, two writes: a single re-run with the final value.
