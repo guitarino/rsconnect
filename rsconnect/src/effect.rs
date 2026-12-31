@@ -250,8 +250,6 @@ pub fn end_batch() {
 /// An alias for [`run_action`]: the two are the same function, batching
 /// rsconnect and chaining every registered remote so each side flushes once.
 ///
-/// Wraps [`samara_signals::batch`](https://github.com/wuzekang/samara).
-///
 /// # Examples
 ///
 /// ```
@@ -290,10 +288,12 @@ where
 ///
 /// # Panics
 ///
-/// If `f` panics, samara unwinds the batch depth without flushing: a panic
-/// mid-mutation already leaves the reactive graph in a dirty state, and
-/// flushing effects against it would only compound the damage. The process
-/// is expected to crash rather than recover.
+/// If `f` panics, changes it already committed still notify their
+/// subscribers: the panic is caught, the graph flushes so dependents observe
+/// exactly the state the action left behind, and the panic is re-raised.
+/// A mutation that panicked halfway may have left its node partially
+/// applied; its own dependents were never queued, so they refresh on the
+/// next write to that node.
 ///
 /// # Examples
 ///
@@ -326,7 +326,21 @@ where
     // The rsconnect batch runs inside every remote's batch hook, so the
     // remote systems defer their notifications until the rsconnect graph has
     // fully flushed: effects on both sides run once, with a consistent state.
-    crate::remote::run_action_remotes(|| samara_signals::batch(f))
+    crate::remote::run_action_remotes(|| {
+        samara_signals::start_batch();
+        // A panic must not strand the notifications for changes that already
+        // committed: catch it, flush the graph as usual so dependents observe
+        // the committed state, then re-raise. `flush` is panic-safe (its guard
+        // keeps the queue consistent when an effect panics mid-flush), and
+        // `end_batch` has already decremented the batch depth by then, so
+        // neither path leaks it.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        samara_signals::end_batch();
+        match outcome {
+            Ok(value) => value,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    })
 }
 
 /// Returns the current counts of `(nodes, links)` in the reactive system.

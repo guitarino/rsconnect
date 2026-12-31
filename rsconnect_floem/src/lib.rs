@@ -76,6 +76,10 @@ struct Mirror {
     read: ReadSignal<()>,
     /// The mirror effect and the flush write here.
     write: WriteSignal<()>,
+    /// The mirror effect's node key, registered in [`MIRROR_EFFECTS`] so
+    /// `read_signal` can tell the mirror's own reads apart from a user
+    /// rsconnect effect's.
+    effect_key: NodeKey,
     /// Owns the mirror signal. Disposing it kills the signal, and Floem
     /// disposes every effect still subscribed to it.
     floem_scope: floem_reactive::Scope,
@@ -87,12 +91,40 @@ thread_local! {
     /// Mirrors by rsconnect node key.
     static MIRRORS: RefCell<HashMap<NodeKey, Mirror>> = RefCell::new(HashMap::new());
 
+    /// Depth of mirror-effect internal reads. While nonzero, `read_signal`
+    /// forwards nothing: the read belongs to the rsconnect graph, not to any
+    /// surrounding Floem context.
+    static INTERNAL_READ_DEPTH: Cell<usize> = const { Cell::new(0) };
+
+    /// Keys of the mirror effects this remote owns.
+    static MIRROR_EFFECTS: RefCell<HashSet<NodeKey>> = RefCell::new(HashSet::new());
+
     /// Depth of active `run_action` hooks. Mirror writes are staged into
     /// [`PENDING_WRITES`] instead of applied while this is nonzero.
     static BATCH_DEPTH: Cell<usize> = const { Cell::new(0) };
 
     /// Nodes whose mirror write is deferred until the outermost action ends.
     static PENDING_WRITES: RefCell<HashSet<NodeKey>> = RefCell::new(HashSet::new());
+}
+
+/// Marks the window in which a mirror effect performs its internal read of
+/// the source node. Reads made there — including anything they run inline,
+/// such as a computed getter — belong to the rsconnect graph and must not
+/// subscribe any surrounding Floem context. The drop guard restores the
+/// depth on every path, panic included.
+struct InternalRead;
+
+impl InternalRead {
+    fn enter() -> Self {
+        let _ = INTERNAL_READ_DEPTH.try_with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+
+impl Drop for InternalRead {
+    fn drop(&mut self) {
+        let _ = INTERNAL_READ_DEPTH.try_with(|depth| depth.set(depth.get() - 1));
+    }
 }
 
 fn create_signal(key: NodeKey) {
@@ -111,11 +143,17 @@ fn create_signal(key: NodeKey) {
     // only. The value readers need comes from rsconnect itself.
     let floem_scope = Scope::new();
     let (read, write) = floem_scope.create_signal(());
-    let rsconnect_scope = rsconnect::scope(move || {
+    let (mirror_effect, rsconnect_scope) = rsconnect::scope_with(move || {
         rsconnect::effect(move || {
-            // Track the original node: this effect re-runs whenever it
-            // changes.
-            rsconnect::read_signal_by_key(key);
+            // The internal read belongs to the rsconnect graph: mark the
+            // window so `read_signal` does not subscribe a surrounding Floem
+            // context on this effect's behalf.
+            {
+                let _internal = InternalRead::enter();
+                // Track the original node: this effect re-runs whenever it
+                // changes.
+                rsconnect::read_signal_by_key(key);
+            }
             // While an action batches, stage the write instead of applying
             // it. The outermost action flushes everything once, with the
             // final state.
@@ -126,7 +164,13 @@ fn create_signal(key: NodeKey) {
             } else {
                 write.set(());
             }
-        });
+        })
+    });
+    // Register the effect key before anything can read through it: the gate
+    // in `read_signal` tells the mirror's own reads apart from a user
+    // rsconnect effect's by this membership.
+    let _ = MIRROR_EFFECTS.try_with(|effects| {
+        effects.borrow_mut().insert(mirror_effect.key());
     });
     // try_with: remote hooks must survive thread-local destruction ordering
     // at thread exit, where this map may already be gone.
@@ -134,6 +178,7 @@ fn create_signal(key: NodeKey) {
         mirrors.borrow_mut().entry(key).or_insert(Mirror {
             read,
             write,
+            effect_key: mirror_effect.key(),
             floem_scope,
             rsconnect_scope,
         });
@@ -141,16 +186,31 @@ fn create_signal(key: NodeKey) {
 }
 
 fn read_signal(key: NodeKey) {
-    // Reads performed by rsconnect-internal effects (mirror effects,
-    // computed getters, flush cascades) must not subscribe the surrounding
-    // Floem context: the read belongs to the rsconnect effect, not to
-    // whatever view or effect is lexically on the stack. Leaking that
-    // subscription makes Floem effects re-run on internal reads, which
-    // loops forever when their body writes again. Legitimate Floem reads
-    // (view closures, effect bodies, including inside `run_action` closures,
-    // where no rsconnect effect is executing) have no rsconnect effect
-    // current and still forward.
-    if rsconnect::current_effect().is_some() {
+    // Two kinds of read must not subscribe the surrounding Floem context:
+    //
+    // - The mirror effect's own internal read of its node, and anything it
+    //   runs inline (a computed getter, say): `InternalRead` marks that
+    //   window.
+    // - Reads made by an rsconnect effect this remote does not own — a
+    //   user-created effect re-running inside propagation. Its reads belong
+    //   to it; subscribing whatever Floem context happens to be on the stack
+    //   would make that context re-run on changes it never read, and loop
+    //   forever when its body writes again.
+    //
+    // Everything else forwards. That includes a Floem effect re-running
+    // synchronously inside a mirror's write phase: the current rsconnect
+    // effect there is the mirror itself, which is registered, so the read
+    // subscribes and the effect keeps its dependency list intact.
+    let internal = INTERNAL_READ_DEPTH
+        .try_with(|depth| depth.get())
+        .unwrap_or(0)
+        > 0
+        || rsconnect::current_effect().is_some_and(|effect| {
+            !MIRROR_EFFECTS
+                .try_with(|effects| effects.borrow().contains(&effect.key()))
+                .unwrap_or(false)
+        });
+    if internal {
         return;
     }
     let _ = MIRRORS.try_with(|mirrors| {
@@ -173,6 +233,9 @@ fn remove_signal(key: NodeKey) {
         .ok()
         .flatten();
     if let Some(mirror) = mirror {
+        let _ = MIRROR_EFFECTS.try_with(|effects| {
+            effects.borrow_mut().remove(&mirror.effect_key);
+        });
         // Stop the producer first, then destroy the channel: disposing the
         // rsconnect scope kills the mirror effect, and disposing the Floem
         // scope kills the mirror signal. Floem's signal disposal cleans up
@@ -185,6 +248,7 @@ fn remove_signal(key: NodeKey) {
 
 fn on_remote_cleanup() {
     let _ = PENDING_WRITES.try_with(|pending| pending.borrow_mut().clear());
+    let _ = MIRROR_EFFECTS.try_with(|effects| effects.borrow_mut().clear());
     // Take every mirror out first and dispose outside the borrow: disposal
     // re-enters the map, and rsconnect won't call back into this remote
     // after removal.
@@ -270,3 +334,553 @@ pub const FLOEM_REMOTE: rsconnect::Remote = rsconnect::Remote {
     run_action,
     on_remote_cleanup,
 };
+
+#[cfg(test)]
+mod tests {
+    //! Adversarial tests for the remote contract.
+    //!
+    //! Most tests build state with `#[reactive]` / `#[reactive_derived]`, the
+    //! same API app code uses. A few contract tests construct raw signals
+    //! instead, because the hooks they exercise speak in node keys and the
+    //! macro-generated handles do not expose one; `rsconnect_freya`'s own unit
+    //! tests draw the same line.
+    //!
+    //! Every test runs on its own thread with its own thread-local state, so
+    //! the mirrors, batch depth and pending writes never interfere.
+
+    use std::{
+        cell::{Cell, RefCell},
+        panic::{AssertUnwindSafe, catch_unwind},
+        rc::Rc,
+    };
+
+    use floem_reactive::{Effect, RwSignal, SignalGet, SignalUpdate};
+    use rsconnect_macros::{reactive, reactive_derived};
+
+    use super::{BATCH_DEPTH, FLOEM_REMOTE, MIRRORS, PENDING_WRITES, flush_pending};
+
+    #[reactive(counter)]
+    struct Counter {
+        count: i32,
+    }
+
+    #[reactive(pair)]
+    struct Pair {
+        a: i32,
+        b: i32,
+    }
+
+    #[reactive(boxed, boxed_derived)]
+    struct Boxed {
+        width: i32,
+    }
+
+    #[reactive_derived(boxed_derived, boxed)]
+    trait BoxedDerived {
+        fn area(&self) -> i32 {
+            *self.get_width() * 2
+        }
+    }
+
+    /// Registers the remote for the current thread and tears every mirror down
+    /// when the test ends. Declare it first in a test so reactive state drops
+    /// before the mirrors go away.
+    struct Harness;
+
+    impl Harness {
+        fn new() -> Self {
+            rsconnect::add_remote(FLOEM_REMOTE);
+            Self
+        }
+    }
+
+    impl Drop for Harness {
+        fn drop(&mut self) {
+            rsconnect::remove_remote(FLOEM_REMOTE);
+        }
+    }
+
+    fn batch_depth() -> usize {
+        BATCH_DEPTH.with(|depth| depth.get())
+    }
+
+    fn pending_len() -> usize {
+        PENDING_WRITES.with(|pending| pending.borrow().len())
+    }
+
+    fn mirror_count() -> usize {
+        MIRRORS.with(|mirrors| mirrors.borrow().len())
+    }
+
+    #[test]
+    fn write_propagates_to_floem_effect() {
+        let _harness = Harness::new();
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let counter = counter.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
+        }
+
+        counter.change_count(|count| *count = 1);
+        counter.change_count(|count| *count += 1);
+
+        assert_eq!(*seen.borrow(), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn floem_batch_coalesces_mirror_writes() {
+        let _harness = Harness::new();
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let counter = counter.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
+        }
+
+        Effect::batch(|| {
+            counter.change_count(|count| *count = 1);
+            counter.change_count(|count| *count += 1);
+        });
+
+        // One re-run at the end of the batch, with the final value.
+        assert_eq!(*seen.borrow(), vec![0, 2]);
+    }
+
+    #[test]
+    fn run_action_flushes_once_with_final_state() {
+        let _harness = Harness::new();
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let counter = counter.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
+        }
+
+        rsconnect::run_action(|| {
+            counter.change_count(|count| *count = 1);
+            counter.change_count(|count| *count += 1);
+        });
+
+        assert_eq!(*seen.borrow(), vec![0, 2]);
+        assert_eq!(batch_depth(), 0);
+        assert_eq!(pending_len(), 0);
+    }
+
+    #[test]
+    fn nested_run_action_defers_until_outermost() {
+        let _harness = Harness::new();
+        // Raw signal: the nested-hook assertions need a `Copy` handle so both
+        // action closures can touch the node without borrow conflicts.
+        let sig = rsconnect::signal(0);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(sig.get()));
+        }
+
+        (FLOEM_REMOTE.run_action)(&|| {
+            assert_eq!(batch_depth(), 1);
+            (FLOEM_REMOTE.run_action)(&|| {
+                sig.set(7);
+                assert_eq!(batch_depth(), 2);
+                // Staged, not applied: the mirror write waits for the action.
+                assert_eq!(pending_len(), 1);
+                assert_eq!(*seen.borrow(), vec![0]);
+            });
+            // The inner action ended, but the flush belongs to the outer one.
+            assert_eq!(batch_depth(), 1);
+            assert_eq!(pending_len(), 1);
+            assert_eq!(*seen.borrow(), vec![0]);
+        });
+
+        assert_eq!(batch_depth(), 0);
+        assert_eq!(pending_len(), 0);
+        assert_eq!(*seen.borrow(), vec![0, 7]);
+    }
+
+    #[test]
+    fn read_inside_rsconnect_untrack_does_not_subscribe() {
+        let _harness = Harness::new();
+        let mut pair = pair::Reactive::new(Pair { a: 0, b: 0 });
+        let runs = Rc::new(Cell::new(0usize));
+        {
+            let pair = pair.clone();
+            let runs = runs.clone();
+            Effect::new(move |_| {
+                // Untracked read of `a`: subscribes nothing.
+                rsconnect::untrack(|| *pair.get_a());
+                // Tracked read of `b`: subscribes.
+                let _ = *pair.get_b();
+                runs.set(runs.get() + 1);
+            });
+        }
+
+        pair.change_a(|a| *a = 1);
+        assert_eq!(runs.get(), 1);
+
+        pair.change_b(|b| *b = 1);
+        assert_eq!(runs.get(), 2);
+    }
+
+    #[test]
+    fn floem_read_inside_rsconnect_untrack_does_not_subscribe() {
+        let _harness = Harness::new();
+        let floem_signal = RwSignal::new(0);
+        let untracked_runs = Rc::new(Cell::new(0usize));
+        let tracked_runs = Rc::new(Cell::new(0usize));
+        {
+            let runs = untracked_runs.clone();
+            Effect::new(move |_| {
+                // Suspended in both systems: this read subscribes nothing.
+                rsconnect::untrack(|| floem_signal.get());
+                runs.set(runs.get() + 1);
+            });
+        }
+        {
+            let runs = tracked_runs.clone();
+            Effect::new(move |_| {
+                // Control: the same read without untrack subscribes.
+                let _ = floem_signal.get();
+                runs.set(runs.get() + 1);
+            });
+        }
+
+        floem_signal.set(1);
+
+        assert_eq!(untracked_runs.get(), 1);
+        assert_eq!(tracked_runs.get(), 2);
+    }
+
+    #[test]
+    fn untrack_panic_restores_tracking_and_reraises() {
+        let _harness = Harness::new();
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            rsconnect::untrack(|| panic!("boom"));
+        }));
+        assert!(
+            matches!(&outcome, Err(payload) if payload.downcast_ref::<&str>() == Some(&"boom"))
+        );
+
+        // Floem's tracking suspension was restored by its drop guard, so a new
+        // effect still subscribes and re-runs normally.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let counter = counter.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
+        }
+        counter.change_count(|count| *count += 1);
+        assert_eq!(*seen.borrow(), vec![0, 1]);
+    }
+
+    #[test]
+    fn run_action_panic_restores_depth_flushes_and_reraises() {
+        let _harness = Harness::new();
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let counter = counter.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
+        }
+
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            rsconnect::run_action(|| {
+                counter.change_count(|count| *count = 3);
+                panic!("boom");
+            });
+        }));
+        assert!(
+            matches!(&outcome, Err(payload) if payload.downcast_ref::<&str>() == Some(&"boom"))
+        );
+
+        // Depth restored and the staged write flushed despite the panic...
+        assert_eq!(batch_depth(), 0);
+        assert_eq!(pending_len(), 0);
+        assert_eq!(*seen.borrow(), vec![0, 3]);
+
+        // ...and later writes apply immediately again.
+        counter.change_count(|count| *count += 1);
+        assert_eq!(*seen.borrow(), vec![0, 3, 4]);
+    }
+
+    #[test]
+    fn nested_run_action_inner_panic_flushes_at_outer_end() {
+        let _harness = Harness::new();
+        // Raw signal: the direct hook calls take `&dyn Fn()` closures, which
+        // need `Copy` handles to touch the node.
+        let sig = rsconnect::signal(0);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(sig.get()));
+        }
+
+        // Direct hook calls on both levels: this test pins the hook's own
+        // nesting and panic semantics, without samara's batch deferring the
+        // propagation until the outer action's end.
+        (FLOEM_REMOTE.run_action)(&|| {
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                (FLOEM_REMOTE.run_action)(&|| {
+                    sig.set(3);
+                    panic!("inner");
+                });
+            }));
+            assert!(outcome.is_err());
+
+            // The inner panic did not flush: the write is still staged at
+            // depth 1, waiting for the outer action.
+            assert_eq!(batch_depth(), 1);
+            assert_eq!(pending_len(), 1);
+            assert_eq!(*seen.borrow(), vec![0]);
+        });
+
+        assert_eq!(*seen.borrow(), vec![0, 3]);
+    }
+
+    #[test]
+    fn internal_rsconnect_reads_do_not_leak_subscriptions() {
+        let _harness = Harness::new();
+        let mut a = counter::Reactive::new(Counter { count: 0 });
+        let mut b = counter::Reactive::new(Counter { count: 100 });
+
+        // An rsconnect effect reading `b`: its reads belong to it, not to any
+        // Floem context on the stack. Keep the handle so the effect lives.
+        let b_reader = b.clone();
+        let _keeper = rsconnect::effect(move || {
+            let _ = *b_reader.get_count();
+        });
+
+        let runs = Rc::new(Cell::new(0usize));
+        {
+            let a = a.clone();
+            let runs = runs.clone();
+            Effect::new(move |_| {
+                let _ = *a.get_count(); // Tracked Floem read: subscribes.
+                runs.set(runs.get() + 1);
+            });
+        }
+        assert_eq!(runs.get(), 1);
+
+        // Internal read only: the Floem effect must not subscribe to `b`.
+        b.change_count(|count| *count += 1);
+        assert_eq!(runs.get(), 1);
+
+        a.change_count(|count| *count += 1);
+        assert_eq!(runs.get(), 2);
+    }
+
+    #[test]
+    fn writer_effect_terminates_without_loop() {
+        let _harness = Harness::new();
+        let mut source = counter::Reactive::new(Counter { count: 0 });
+        let target = counter::Reactive::new(Counter { count: 0 });
+
+        let writer_runs = Rc::new(Cell::new(0usize));
+        {
+            let (source, target, writer_runs) =
+                (source.clone(), target.clone(), writer_runs.clone());
+            Effect::new(move |_| {
+                let value = *source.get_count();
+                writer_runs.set(writer_runs.get() + 1);
+                // Writing rsconnect state from a Floem effect: `Effect::new`
+                // takes a plain `Fn`, so clone the captured handle into a
+                // local binding the closure owns. The mirror write must not
+                // re-trigger this effect, which never reads `target`.
+                let mut target = target.clone();
+                target.change_count(|count| *count = value + 1);
+            });
+        }
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let (target, log) = (target.clone(), seen.clone());
+            Effect::new(move |_| log.borrow_mut().push(*target.get_count()));
+        }
+
+        source.change_count(|count| *count = 5);
+
+        // The writer ran exactly twice (initial + one re-run), and the reader
+        // saw the final value. A subscription leak would loop forever here.
+        assert_eq!(writer_runs.get(), 2);
+        assert_eq!(*seen.borrow(), vec![1, 6]);
+    }
+
+    #[test]
+    fn dispose_inside_action_is_safe_and_flush_skips_missing() {
+        let _harness = Harness::new();
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+        let mut pair = pair::Reactive::new(Pair { a: 0, b: 0 });
+        // One mirror per field signal: 1 (counter) + 2 (pair).
+        assert_eq!(mirror_count(), 3);
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let pair = pair.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*pair.get_b()));
+        }
+
+        rsconnect::run_action(move || {
+            // Staged for a mirror that is about to die...
+            counter.change_count(|count| *count = 5);
+            // ...and disposed mid-action: no effect holds `counter`, so this
+            // drops the last handle and runs the removal hook.
+            drop(counter);
+            pair.change_b(|b| *b = 9);
+        });
+
+        // The dead mirror is gone, its staged write dropped with it, and the
+        // flush skipped the missing key without panicking.
+        assert_eq!(mirror_count(), 2);
+        assert_eq!(*seen.borrow(), vec![0, 9]);
+    }
+
+    #[test]
+    fn remove_remote_tears_down_mirrors_and_readd_works() {
+        rsconnect::add_remote(FLOEM_REMOTE);
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+        assert_eq!(mirror_count(), 1);
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let counter = counter.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
+        }
+        counter.change_count(|count| *count = 1);
+        assert_eq!(*seen.borrow(), vec![0, 1]);
+
+        // Teardown: every mirror goes, and writes after removal are silent.
+        rsconnect::remove_remote(FLOEM_REMOTE);
+        assert_eq!(mirror_count(), 0);
+        counter.change_count(|count| *count = 2);
+        assert_eq!(*seen.borrow(), vec![0, 1]);
+
+        // Re-adding the remote mirrors new state again.
+        rsconnect::add_remote(FLOEM_REMOTE);
+        let mut other = counter::Reactive::new(Counter { count: 10 });
+        let other_seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let other = other.clone();
+            let log = other_seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*other.get_count()));
+        }
+        other.change_count(|count| *count = 11);
+        assert_eq!(*other_seen.borrow(), vec![10, 11]);
+
+        rsconnect::remove_remote(FLOEM_REMOTE);
+    }
+
+    #[test]
+    fn create_signal_hook_is_idempotent() {
+        let _harness = Harness::new();
+        // Raw signal: the hook takes a node key, and macro handles do not
+        // expose one.
+        let (sig, sig_scope) = rsconnect::scope_with(|| rsconnect::signal(0));
+        let key = sig.key();
+        assert_eq!(mirror_count(), 1);
+
+        // Running the creation hook twice for one node must not double it.
+        super::create_signal(key);
+        assert_eq!(mirror_count(), 1);
+
+        // Dropping a bare signal handle does not dispose its node; the owning
+        // scope's disposal runs the removal hook.
+        sig_scope.dispose();
+        assert_eq!(mirror_count(), 0);
+    }
+
+    #[test]
+    fn flush_tolerates_dead_keys() {
+        let _harness = Harness::new();
+        // Raw signals: staging a write for a disposed node needs its key.
+        let (sig, sig_scope) = rsconnect::scope_with(|| rsconnect::signal(0));
+        let dead_key = sig.key();
+        sig_scope.dispose();
+        assert_eq!(mirror_count(), 0);
+
+        let (live, _live_scope) = rsconnect::scope_with(|| rsconnect::signal(10));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(live.get()));
+        }
+
+        // Stage a write for the dead key as if disposal had raced the flush.
+        PENDING_WRITES.with(|pending| {
+            pending.borrow_mut().insert(dead_key);
+            pending.borrow_mut().insert(live.key());
+        });
+        flush_pending();
+
+        // The dead key was skipped; the live mirror flushed once.
+        assert_eq!(*seen.borrow(), vec![10, 10]);
+    }
+
+    #[test]
+    fn computed_change_notifies_subscriber() {
+        let _harness = Harness::new();
+        let mut boxed = boxed::Reactive::new(Boxed { width: 2 });
+        // The field signal and its derived memo are both mirrored.
+        assert_eq!(mirror_count(), 2);
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let boxed = boxed.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*boxed.get_area()));
+        }
+        assert_eq!(*seen.borrow(), vec![4]);
+
+        boxed.change_width(|width| *width = 5);
+        assert_eq!(*seen.borrow(), vec![4, 10]);
+    }
+
+    #[test]
+    fn thread_exit_with_floem_owned_handle_is_clean() {
+        // Regression: a `#[reactive]` handle owned by the Floem runtime's
+        // thread-local drops during TLS teardown, after rsconnect's disposal
+        // state may already be destroyed. The thread must exit without
+        // panicking; before the `dispose_node` try_with fix this aborted the
+        // whole process.
+        let handle = std::thread::spawn(|| {
+            rsconnect::add_remote(FLOEM_REMOTE);
+            let mut counter = counter::Reactive::new(Counter { count: 0 });
+            {
+                let counter = counter.clone();
+                Effect::new(move |_| {
+                    let _ = *counter.get_count();
+                });
+            }
+            counter.change_count(|count| *count += 1);
+            // No cleanup on purpose: the remote, mirrors and effect all die
+            // with the thread.
+        });
+        handle.join().expect("thread exited during TLS teardown");
+    }
+
+    #[test]
+    fn graph_returns_to_baseline_after_teardown() {
+        let _harness = Harness::new();
+        let baseline = rsconnect::count();
+
+        let counter = counter::Reactive::new(Counter { count: 0 });
+        let boxed = boxed::Reactive::new(Boxed { width: 1 });
+        // Every mirrored node adds its mirror effect's own nodes to the graph.
+        assert!(rsconnect::count().0 > baseline.0);
+
+        drop(counter);
+        drop(boxed);
+        rsconnect::remove_remote(FLOEM_REMOTE);
+
+        // Disposal and remote teardown leave the graph exactly as it was.
+        assert_eq!(rsconnect::count(), baseline);
+    }
+}
