@@ -367,7 +367,7 @@ mod tests {
     use floem_reactive::{Effect, RwSignal, SignalGet, SignalUpdate};
     use rsconnect_macros::{reactive, reactive_derived};
 
-    use super::{BATCH_DEPTH, FLOEM_REMOTE, MIRRORS, PENDING_WRITES, flush_pending};
+    use super::{BATCH_DEPTH, FLOEM_REMOTE, MIRRORS, NodeKey, PENDING_WRITES, flush_pending};
 
     #[reactive(counter)]
     struct Counter {
@@ -389,6 +389,24 @@ mod tests {
     trait BoxedDerived {
         fn area(&self) -> i32 {
             *self.get_width() * 2
+        }
+    }
+
+    #[reactive(probe, probe_derived)]
+    struct Probe {
+        seed: i32,
+    }
+
+    #[reactive_derived(probe_derived, probe)]
+    trait ProbeDerived {
+        fn doubled(&self) -> i32 {
+            // User code inside a getter: a fresh signal, read, disposed —
+            // while the mirror's internal read of this computed is running.
+            let seed = *self.get_seed();
+            let (tmp, tmp_scope) = rsconnect::scope_with(move || rsconnect::signal(seed));
+            let value = tmp.get();
+            tmp_scope.dispose();
+            value * 2
         }
     }
 
@@ -995,6 +1013,126 @@ mod tests {
             *seen.borrow(),
             vec![0, 1],
             "reads inside run_action must still subscribe"
+        );
+    }
+
+    /// A computed getter is user code: it can create and dispose nodes while
+    /// the creation and read hooks run. The mirror map and its borrows must
+    /// survive that re-entrancy, and the computed must keep mirroring.
+    #[test]
+    fn computed_getter_can_create_and_dispose_nodes() {
+        let _harness = Harness::new();
+
+        let mut probe = probe::Reactive::new(Probe { seed: 1 });
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let probe = probe.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*probe.get_doubled()));
+        }
+        assert_eq!(*seen.borrow(), vec![2]);
+
+        // The getter ran inside propagation and inside the tracked read; the
+        // temporary nodes left no trace behind.
+        let settled = rsconnect::count();
+
+        probe.change_seed(|seed| *seed = 5);
+        assert_eq!(*seen.borrow(), vec![2, 10], "the computed keeps mirroring");
+        // The getter ran again for the new value; still no trace.
+        assert_eq!(rsconnect::count(), settled, "temporary nodes left no trace");
+    }
+
+    thread_local! {
+        /// Mock remote state: created keys and read count, for the chaining
+        /// test below.
+        static MOCK: RefCell<(Vec<NodeKey>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+        /// How many times the mock's `run_action` hook ran: proof the hook
+        /// chain reached it through the Floem remote's layer.
+        static MOCK_ACTIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn mock_create(key: NodeKey) {
+        MOCK.with(|mock| mock.borrow_mut().0.push(key));
+    }
+
+    fn mock_read(_key: NodeKey) {
+        MOCK.with(|mock| mock.borrow_mut().1 += 1);
+    }
+
+    fn mock_remove(key: NodeKey) {
+        MOCK.with(|mock| mock.borrow_mut().0.retain(|k| *k != key));
+    }
+
+    fn mock_untrack(f: &dyn Fn()) {
+        f();
+    }
+
+    fn mock_run_action(f: &dyn Fn()) {
+        MOCK_ACTIONS.with(|actions| actions.set(actions.get() + 1));
+        f();
+    }
+
+    fn mock_cleanup() {
+        MOCK.with(|mock| mock.borrow_mut().0.clear());
+    }
+
+    const MOCK_REMOTE: rsconnect::Remote = rsconnect::Remote {
+        create_signal: mock_create,
+        read_signal: mock_read,
+        remove_signal: mock_remove,
+        untrack: mock_untrack,
+        run_action: mock_run_action,
+        on_remote_cleanup: mock_cleanup,
+    };
+
+    /// Two remotes at once: every hook fans out to both, `untrack` and
+    /// `run_action` chain through both, and removing one remote leaves the
+    /// other's mirrors and subscriptions untouched.
+    #[test]
+    fn multiple_remotes_chain_and_teardown_independently() {
+        let _harness = Harness::new();
+        rsconnect::add_remote(MOCK_REMOTE);
+
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+        assert!(
+            !MOCK.with(|mock| mock.borrow().0.is_empty()),
+            "the mock saw the creation"
+        );
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let counter = counter.clone();
+            let log = seen.clone();
+            Effect::new(move |_| log.borrow_mut().push(*counter.get_count()));
+        }
+        let reads_after_subscribe = MOCK.with(|mock| mock.borrow().1);
+        assert!(reads_after_subscribe > 0, "the mock saw forwarded reads");
+
+        // Both remotes chain through one action: the Floem side flushes once
+        // with the final state, the mock side sees the body run.
+        rsconnect::run_action(|| {
+            counter.change_count(|count| *count = 1);
+            counter.change_count(|count| *count = 2);
+        });
+        assert_eq!(*seen.borrow(), vec![0, 2]);
+        assert!(
+            MOCK_ACTIONS.with(|actions| actions.get()) > 0,
+            "the mock's run_action hook ran inside the chain"
+        );
+
+        // Removing the mock remote tears nothing on the Floem side.
+        rsconnect::remove_remote(MOCK_REMOTE);
+        assert_eq!(
+            MOCK.with(|mock| mock.borrow().0.len()),
+            0,
+            "mock cleanup ran"
+        );
+        counter.change_count(|count| *count = 3);
+        assert_eq!(
+            *seen.borrow(),
+            vec![0, 2, 3],
+            "the Floem mirror survived the mock's removal"
         );
     }
 }
