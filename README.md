@@ -63,7 +63,7 @@ run_action(|| {
 - [Freya](https://github.com/freya-rs/freya): [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md)
 - [Floem](https://github.com/lapce/floem): [`rsconnect_floem`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_floem/README.md)
 
-Every binding allows you to read rsconnect state from your UI like any other value. Reading a value inside a view, component render, or effect subscribes that context to it automatically, so you never write a notify call or manage a subscription by hand. Each crate's README shows a full rendered example.
+Every binding allows you to read rsconnect state from your UI like any other value. Reading a value inside a view, component render, or effect subscribes that context to it automatically, so you never have to write a notify call or manage a subscription by hand. Each crate's README shows a full rendered example.
 
 ## Use reactive structures for your state!
 
