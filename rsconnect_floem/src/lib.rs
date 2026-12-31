@@ -56,6 +56,12 @@
 //! action completes, then flushes them in one Floem batch, so subscribers run
 //! once with the final state.
 //!
+//! For state shared down a view hierarchy, [`use_reactive_provider`] mounts a
+//! [`rsconnect::ReactiveSetup`]'s state and provides it for the current
+//! scope's subtree; [`use_reactive_state`] reads slices of it in descendants,
+//! subscribing them like any other tracked read. Disposing the providing
+//! scope tears the state's whole graph down.
+//!
 //! See the [crate README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_floem/README.md)
 //! for a full windowed application example and the subscription details.
 
@@ -67,6 +73,10 @@ use std::{
 
 use floem_reactive::{Effect, ReadSignal, Scope, SignalTrack, SignalUpdate, WriteSignal};
 use rsconnect::NodeKey;
+
+mod setup;
+
+pub use setup::{use_reactive_provider, use_reactive_state};
 
 /// One rsconnect node's mirror: the Floem signal subscribers watch, the
 /// rsconnect effect that keeps it current, and the two scopes that own them.
