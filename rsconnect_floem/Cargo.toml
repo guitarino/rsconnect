@@ -1,0 +1,49 @@
+[package]
+name = "rsconnect_floem"
+version = "0.5.3"
+edition = "2024"
+description = "Floem bindings for rsconnect: signals-based reactive state in Floem apps"
+license = "MIT"
+repository = "https://github.com/guitarino/rsconnect"
+keywords = ["floem", "reactive", "signals", "ui", "state"]
+# This crate's own README documents the bindings; it ships with the package.
+readme = "README.md"
+
+[dependencies]
+# The bridge only needs floem's reactive runtime: signals, effects, scopes and
+# context. Depending on floem_reactive instead of floem keeps winit, the
+# renderers and the rest of the GUI stack out of every build of this crate;
+# apps add `floem` themselves, and cargo resolves one shared floem_reactive
+# because every hook is thread-local and both sides must agree on one runtime.
+floem_reactive = "0.3"
+rsconnect = { version = "0.5.3", path = "../rsconnect" }
+# Only compiled with `--features windowed-tests`, which the integration
+# suite's windowed tier uses to build real floem windows and views. Headless
+# builds, headless tests, and CI never enable it, so they pull in no GUI
+# stack and no system libraries.
+floem = { version = "0.3", optional = true }
+
+[dev-dependencies]
+# Integration tests build `#[reactive]` state through the macros, like the
+# other UI bindings do.
+rsconnect_macros = { version = "0.5.1", path = "../rsconnect_macros" }
+
+[features]
+# Windowed tier of the integration suite: with this feature compiled in and
+# `RSCONNECT_FLOEM_WINDOWED=1` set at run time, scenarios run through real
+# floem windows instead of headless effects. Both gates are required so plain
+# `cargo test` never opens a window and never compiles the GUI stack.
+windowed-tests = ["dep:floem"]
+
+# The integration suite is one `harness = false` target that spawns a fresh
+# subprocess per scenario: floem builds once, and every scenario starts from
+# clean thread-local state. See `tests/00_run_suite.rs`.
+[[test]]
+name = "00_run_suite"
+harness = false
+
+# `floem` is referenced only by the windowed tier of the integration tests,
+# behind the `windowed-tests` feature; cargo's unused-dependency lint does
+# not count test-only usage, so allow it rather than contort the manifest.
+[lints.cargo]
+unused_dependencies = "allow"

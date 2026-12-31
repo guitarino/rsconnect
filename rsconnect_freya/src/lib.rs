@@ -1,33 +1,84 @@
 //! # rsconnect_freya
 //!
-//! Freya bindings for [`rsconnect`]'s signals-based reactive state. Register
+//! Freya bindings for [`rsconnect`](https://github.com/guitarino/rsconnect/tree/main/README.md)'s signals-based reactive state. Register
 //! [`FREYA_REMOTE`] with [`rsconnect::add_remote`] before you create any
-//! state. The binding then gives every signal and computed a mirrored remote
-//! signal: a unit-payload Freya [`State`] standing in for the rsconnect node.
-//! Every read of your signals, computeds, and `#[reactive]` structs inside a
-//! Freya component render, effect, or task subscribes that context to the
-//! node's mirrored remote signal. When rsconnect changes the value, the
-//! component re-renders or the effect re-runs. You never have to touch these
-//! mirrored remote signals yourself. Reads and writes stay ordinary rsconnect calls.
+//! state, on every thread that uses reactive state. Every signal, computed, or
+//! `#[reactive]` struct read inside a Freya component render, effect, or task
+//! subscribes that context to the value. When the value changes, the component
+//! re-renders or the effect re-runs. You never have to write a notify call or
+//! manage a subscription by hand. Reads and writes stay ordinary rsconnect
+//! calls.
 //!
-//! When rsconnect changes a node, the binding writes its mirrored remote
-//! signal, and the write notifies whatever Freya context subscribed. Component
+//! ```rust,no_run
+//! use freya::prelude::*;
+//! use rsconnect_freya::FREYA_REMOTE;
+//! use rsconnect_macros::{reactive, reactive_derived};
+//!
+//! #[reactive(counter, counter_derived)]
+//! struct Counter {
+//!     count: i32,
+//! }
+//!
+//! #[reactive_derived(counter_derived, counter)]
+//! trait CounterDerived {
+//!     fn doubled(&self) -> i32 {
+//!         *self.get_count() * 2
+//!     }
+//! }
+//!
+//! /// The window's view: freya renders this component per window. Tracked
+//! /// reads subscribe it to both values; the button writes through rsconnect.
+//! fn counter_view(counter: counter::Reactive) -> impl IntoElement {
+//!     let count = *counter.get_count();
+//!     let doubled = *counter.get_doubled();
+//!
+//!     rect()
+//!         .padding(24.0)
+//!         .child(label().text(format!("Count: {count}")))
+//!         .child(label().text(format!("Doubled: {doubled}")))
+//!         .child(
+//!             Button::new()
+//!                 .on_press({
+//!                     let mut counter = counter.clone();
+//!                     move |_| {
+//!                         counter.change_count(|count| *count += 1);
+//!                     }
+//!                 })
+//!                 .child("Increment"),
+//!         )
+//! }
+//!
+//! # fn main() {
+//!     rsconnect::add_remote(FREYA_REMOTE);
+//!     let counter = counter::Reactive::new(Counter { count: 0 });
+//!     // Type-check the view without opening a window. Your app hands it to
+//!     // launch through WindowConfig, as the crate README shows.
+//!     let _view = counter_view(counter);
+//! # }
+//! ```
+//!
+//! The window reads `count` and its derived value `doubled`. Clicking Increment
+//! writes `count` through rsconnect. The binding then updates each node's
+//! mirrored remote signal, a unit-payload Freya [`State`] standing in for the
+//! node, and Freya re-renders the window once with the new values. Component
 //! renders re-render. Global and component effects re-run on the next task
 //! poll, and repeated notifications between polls coalesce into a single
-//! re-run. Tracked reads forward through the remote, so they subscribe.
-//! Untracked reads (`peek`, `get_untracked`, and reads inside
-//! [`rsconnect::untrack`]) opt out. `run_action` defers writes to mirrored
-//! remote signals until the outermost action completes, so subscribers flush
-//! once with the final state.
+//! re-run. `rsconnect::run_action` defers writes to mirrored remote signals
+//! until the outermost action completes, so subscribers flush once with the
+//! final state.
 //!
-//! See the [crate README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md)
-//! for a full application example and the subscription details.
+//! Tracked reads forward through the remote, so they subscribe. Untracked
+//! reads (`peek`, `get_untracked`, and reads inside [`rsconnect::untrack`])
+//! opt out.
 //!
-//! You can own [`ReactiveSetup`](rsconnect::ReactiveSetup) state in a
-//! component with [`use_reactive_provider`] and read it in descendants with
+//! You can own [`ReactiveSetup`](rsconnect::ReactiveSetup) state in a component
+//! with [`use_reactive_provider`] and read it in descendants with
 //! [`use_reactive_state`]: the hook runs your factory once per component
 //! instance, Freya provides the state through context, and unmounting the
-//! component disposes its scope.
+//! component disposes its scope, which tears the state's graph down.
+//!
+//! See the [crate README](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md)
+//! for installation and the subscription details.
 
 mod setup;
 

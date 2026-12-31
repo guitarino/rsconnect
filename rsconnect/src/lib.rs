@@ -55,7 +55,7 @@
 //! - Async: [`Resource`], [`resource`], [`scoped_future`], [`ScopedFuture`],
 //!   [`ScopedTask`]
 //! - Introspection: [`NodeKey`], [`LinkKey`], [`Location`], [`count`],
-//!   [`serialize`] (with the `serde` feature)
+//!   `serialize` (with the `serde` feature)
 
 mod computed;
 mod context;
@@ -424,5 +424,35 @@ mod tests {
         // Disposing the scope cancels the future: it resolves to `None`.
         scope_handle.dispose();
         assert_eq!(futures::executor::block_on(_result), None::<()>);
+    }
+
+    #[test]
+    fn run_action_panic_still_notifies_committed_changes() {
+        let count = signal(0);
+
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log2 = log.clone();
+
+        let _effect = effect(move || {
+            log2.borrow_mut().push(count.get());
+        });
+        assert_eq!(*log.borrow(), vec![0]);
+
+        // The action panics after committing a write. The panic is re-raised,
+        // but the committed change must still notify: dependents observe the
+        // state the action left behind instead of staying stale forever.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_action(|| {
+                count.set(3);
+                panic!("boom");
+            });
+        }));
+        assert!(outcome.is_err());
+
+        assert_eq!(*log.borrow(), vec![0, 3]);
+
+        // The graph stays usable: later writes notify as usual.
+        count.set(4);
+        assert_eq!(*log.borrow(), vec![0, 3, 4]);
     }
 }

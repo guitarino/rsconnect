@@ -1,6 +1,6 @@
 # rsconnect
 
-`rsconnect` brings **fine-grained, signals-based reactive state** to Rust. The workspace ships these crates: `rsconnect`, a wrapper around the [samara signals](https://github.com/wuzekang/samara); `rsconnect_macros`, the attribute macros that turn plain structs and traits into reactive structures; and bindings for [GPUI](https://github.com/zed-industries/gpui) and [Freya](https://github.com/freya-rs/freya): [`rsconnect_gpui`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md) and [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md).
+`rsconnect` brings **fine-grained, signals-based reactive state** to Rust. The workspace ships these crates: `rsconnect`, a wrapper around the [samara signals](https://github.com/wuzekang/samara); `rsconnect_macros`, the attribute macros that turn plain structs and traits into reactive structures; and bindings for [GPUI](https://github.com/zed-industries/gpui), [Freya](https://github.com/freya-rs/freya), and [Floem](https://github.com/lapce/floem): [`rsconnect_gpui`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md), [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md), and [`rsconnect_floem`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_floem/README.md).
 
 ```rust
 use rsconnect_macros::{reactive, reactive_derived};
@@ -57,10 +57,13 @@ run_action(|| {
 
 ### Integrations with UI libraries
 
-`rsconnect` also provides and maintains an integration between our reactive signals / structs and UI libraries:
+`rsconnect` also provides and maintains integrations between our reactive signals / structs and UI libraries:
 
-- [GPUI](https://github.com/zed-industries/gpui): [`rsconnect_gpui`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md) binds rsconnect state to GPUI views, where render bodies subscribe automatically and redraw when the values they read change, with no manual notify.
-- [Freya](https://github.com/freya-rs/freya): [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md) mirrors rsconnect state into Freya components. Register its remote before creating state, and reads inside component renders, effects, and tasks subscribe automatically, with no manual notify.
+- [GPUI](https://github.com/zed-industries/gpui): [`rsconnect_gpui`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md)
+- [Freya](https://github.com/freya-rs/freya): [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md)
+- [Floem](https://github.com/lapce/floem): [`rsconnect_floem`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_floem/README.md)
+
+Every binding allows you to read rsconnect state from your UI like any other value. Reading a value inside a view, component render, or effect subscribes that context to it automatically, so you never have to write a notify call or manage a subscription by hand. Each crate's README shows a full rendered example.
 
 ## Use reactive structures for your state!
 
@@ -626,6 +629,7 @@ The UI bindings wire that disposal to component and view lifetimes, so applicati
 
 - [Freya](https://github.com/freya-rs/freya): [`use_reactive_provider`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md) lets a component own a setup's state and provide it to descendants; `use_reactive_state` reads it back with subscriptions. The scope disposes when the component unmounts.
 - [GPUI](https://github.com/zed-industries/gpui): [`use_reactive_provider`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_gpui/README.md) creates state scoped to a view entity, disposed when gpui releases it. A component context layer shares mounted state or plain values down a component hierarchy: `ReactiveChild` records each edge automatically while the parent renders, and provide/consume hooks read the nearest provided value.
+- [Floem](https://github.com/lapce/floem): [`use_reactive_provider`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_floem/README.md) lets a view own a setup's state and provide it to its subtree; `use_reactive_state` reads it back with subscriptions. Disposing the providing scope tears the state's graph down.
 
 ### Context
 
@@ -688,7 +692,7 @@ One benefit of this approach is that you do not have to write the snapshot and s
 
 Your reactive state can live in another reactive library too. A **remote** copies every signal and computed you create into that library as a remote signal, so its effects watch your state and re-run when it changes. You write the bridge in your own crate as a `Remote` descriptor: one field per hook. `rsconnect` forwards the hooks.
 
-One remote ships with this workspace and shows the pattern end to end: [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md) for Freya apps.
+Two remotes ship with this workspace and show the pattern end to end: [`rsconnect_freya`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_freya/README.md) for Freya apps and [`rsconnect_floem`](https://github.com/guitarino/rsconnect/tree/main/rsconnect_floem/README.md) for Floem apps.
 
 Register a remote with `add_remote` before you create state, so every signal you create afterwards gets its remote signal. From then on, every signal or computed creation, every tracked read, and every disposal is forwarded to the remote.
 
