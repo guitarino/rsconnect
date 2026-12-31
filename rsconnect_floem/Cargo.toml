@@ -34,3 +34,16 @@ rsconnect_macros = { version = "0.5.1", path = "../rsconnect_macros" }
 # floem windows instead of headless effects. Both gates are required so plain
 # `cargo test` never opens a window and never compiles the GUI stack.
 windowed-tests = ["dep:floem"]
+
+# The integration suite is one `harness = false` target that spawns a fresh
+# subprocess per scenario: floem builds once, and every scenario starts from
+# clean thread-local state. See `tests/00_run_suite.rs`.
+[[test]]
+name = "00_run_suite"
+harness = false
+
+# `floem` is referenced only by the windowed tier of the integration tests,
+# behind the `windowed-tests` feature; cargo's unused-dependency lint does
+# not count test-only usage, so allow it rather than contort the manifest.
+[lints.cargo]
+unused_dependencies = "allow"
