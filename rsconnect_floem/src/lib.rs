@@ -893,4 +893,108 @@ mod tests {
         // Disposal and remote teardown leave the graph exactly as it was.
         assert_eq!(rsconnect::count(), baseline);
     }
+
+    /// A silent set applies the value without notifying: the mirror effect
+    /// must not run, so subscribers must not re-run — and the next notifying
+    /// write must still deliver, seeing the silently-set value. Raw signal:
+    /// the macro handles have no silent setter.
+    #[test]
+    fn silent_set_does_not_notify_mirror() {
+        let _harness = Harness::new();
+        let (sig, sig_scope) = rsconnect::scope_with(|| rsconnect::signal(0));
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let log = seen.clone();
+            Effect::new(move |_| {
+                log.borrow_mut().push(sig.get());
+            });
+        }
+        assert_eq!(*seen.borrow(), vec![0]);
+
+        sig.set_silent(99);
+        assert_eq!(sig.get(), 99, "the value itself must be applied");
+        assert_eq!(
+            *seen.borrow(),
+            vec![0],
+            "a silent set must not notify mirror subscribers"
+        );
+
+        sig.set(100);
+        assert_eq!(
+            *seen.borrow(),
+            vec![0, 100],
+            "the next notifying write must still flush"
+        );
+
+        sig_scope.dispose();
+    }
+
+    /// Untracked reads (`get_untracked`, `peek`) must never subscribe the
+    /// surrounding Floem context, while a tracked read in the same effect
+    /// still does. Raw signals: this pins the untracked-read contract at the
+    /// hook level, where the macro accessors cannot reach.
+    #[test]
+    fn untracked_reads_never_subscribe() {
+        let _harness = Harness::new();
+        let (untracked, untracked_scope) = rsconnect::scope_with(|| rsconnect::signal(0));
+        let (tracked, tracked_scope) = rsconnect::scope_with(|| rsconnect::signal(10));
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let log = seen.clone();
+            Effect::new(move |_| {
+                log.borrow_mut().push((
+                    untracked.get_untracked(),
+                    *untracked.peek(),
+                    tracked.get(),
+                ));
+            });
+        }
+        assert_eq!(*seen.borrow(), vec![(0, 0, 10)]);
+
+        // Changes to the untracked signal alone must not re-run the effect.
+        untracked.set(5);
+        untracked.set(6);
+        assert_eq!(
+            *seen.borrow(),
+            vec![(0, 0, 10)],
+            "untracked reads must not subscribe"
+        );
+
+        // The tracked read in the same effect still subscribes, and the
+        // re-run observes the latest untracked values.
+        tracked.set(11);
+        assert_eq!(*seen.borrow(), vec![(0, 0, 10), (6, 6, 11)]);
+
+        untracked_scope.dispose();
+        tracked_scope.dispose();
+    }
+
+    /// Batching defers notifications, not subscriptions: a tracked read made
+    /// inside a `run_action` body subscribes the surrounding Floem effect.
+    #[test]
+    fn reads_inside_run_action_still_subscribe() {
+        let _harness = Harness::new();
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        {
+            let counter = counter.clone();
+            let log = seen.clone();
+            Effect::new(move |_| {
+                rsconnect::run_action(|| {
+                    log.borrow_mut().push(*counter.get_count());
+                });
+            });
+        }
+        assert_eq!(*seen.borrow(), vec![0]);
+
+        counter.change_count(|count| *count = 1);
+        assert_eq!(
+            *seen.borrow(),
+            vec![0, 1],
+            "reads inside run_action must still subscribe"
+        );
+    }
 }
