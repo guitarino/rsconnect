@@ -1,6 +1,6 @@
 [package]
 name = "rsconnect_freya"
-version = "0.5.3"
+version = "0.6.0"
 edition = "2024"
 description = "Freya bindings for rsconnect: signals-based reactive state in Freya apps"
 license = "MIT"
@@ -22,7 +22,7 @@ freya = { version = "0.5", default-features = false }
 # tracking inside `untrack`. Version-matched to freya's own dependency so both
 # resolve to the same crate.
 generational-box = "0.7"
-rsconnect = { version = "0.5.3", path = "../rsconnect" }
+rsconnect = { version = "0.6.0", path = "../rsconnect" }
 
 [dev-dependencies]
 # The headless harness drives Freya global tasks with a noop waker, and the
