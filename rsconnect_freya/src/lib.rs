@@ -92,7 +92,7 @@ use std::{
 
 use freya::prelude::{ReactiveContext, State};
 use generational_box::{AnyStorage, UnsyncStorage};
-use rsconnect::{NodeKey, Scope};
+use rsconnect::{NodeKey, Scope, with_remote_options};
 
 thread_local! {
     /// Mirrored Freya state plus the rsconnect scope owning its mirror effect,
@@ -122,6 +122,24 @@ fn write_mirror(state: State<()>) {
     }
 }
 
+/// Write one node's remote signal: through the registration's scheduler when
+/// one is configured, immediately otherwise. Plain writes and the
+/// end-of-action flush both go through here, so a configured scheduler runs
+/// every update exactly once.
+fn write_remote_signal(state: State<()>) {
+    let scheduled = with_remote_options(&FREYA_REMOTE, |options| {
+        if let Some(scheduler) = options.and_then(|options| options.scheduler.as_ref()) {
+            scheduler.schedule(Box::new(move || write_mirror(state)));
+            true
+        } else {
+            false
+        }
+    });
+    if !scheduled {
+        write_mirror(state);
+    }
+}
+
 fn create_signal(key: NodeKey) {
     // try_with: remote hooks must survive thread-local destruction ordering at
     // thread exit (the mirror map may already be gone).
@@ -147,7 +165,7 @@ fn create_signal(key: NodeKey) {
                     pending.borrow_mut().insert(key);
                 });
             } else {
-                write_mirror(state);
+                write_remote_signal(state);
             }
         });
     });
@@ -220,7 +238,7 @@ fn flush_pending() {
     for key in keys {
         // The mirror may have been disposed mid-action; skip missing entries.
         if let Ok(Some((state, _))) = SIGNAL_MAP.try_with(|map| map.borrow().get(&key).copied()) {
-            write_mirror(state);
+            write_remote_signal(state);
         }
     }
 }
@@ -279,7 +297,9 @@ fn run_action(f: &dyn Fn()) {
 /// `untrack` and `run_action` through Freya's tracking and task notifications.
 /// Register it with [`rsconnect::add_remote`] before you create state.
 /// [`rsconnect::remove_remote`] tears down the mirrored remote signals created
-/// while it was registered.
+/// while it was registered. Registering with [`rsconnect::add_remote_with_options`]
+/// and a [`rsconnect::RemoteScheduler`] instead lets you decide when the
+/// remote's effects run.
 pub const FREYA_REMOTE: rsconnect::Remote = rsconnect::Remote {
     create_signal,
     read_signal,
@@ -322,7 +342,11 @@ mod tests {
 
     impl Headless {
         fn new() -> Self {
-            rsconnect::add_remote(FREYA_REMOTE);
+            Self::with_options(rsconnect::RemoteOptions::default())
+        }
+
+        fn with_options(options: rsconnect::RemoteOptions) -> Self {
+            rsconnect::add_remote_with_options(FREYA_REMOTE, options);
             let globals = GlobalContexts::register();
             let tasks = globals.insert_context(GlobalTasks::new(noop_waker()));
             Self { globals, tasks }
@@ -1004,5 +1028,123 @@ mod tests {
         flush_pending(); // must skip the missing mirror without panicking
         assert_eq!(pending_len(), 0, "flush must drain even skipped keys");
         assert_eq!(mirror_count(), 1, "flush must not disturb live mirrors");
+    }
+
+    /// A scheduler that queues closures and runs them only when drained, so a
+    /// test controls exactly when the remote's updates run.
+    /// Cloneable: the registration and the test share one queue.
+    type Queue = Rc<RefCell<Vec<Box<dyn Fn()>>>>;
+
+    #[derive(Clone)]
+    struct QueueScheduler(Queue);
+
+    impl rsconnect::RemoteScheduler for QueueScheduler {
+        fn schedule(&self, fun: Box<dyn Fn()>) {
+            self.0.borrow_mut().push(fun);
+        }
+    }
+
+    impl QueueScheduler {
+        fn drain(&self) {
+            let queued = std::mem::take(&mut *self.0.borrow_mut());
+            for fun in queued {
+                fun();
+            }
+        }
+
+        fn len(&self) -> usize {
+            self.0.borrow().len()
+        }
+    }
+
+    /// With a scheduler configured, every write to a remote signal goes to it
+    /// instead of being applied: subscribers see nothing until the queue
+    /// drains, and the drained writes re-run subscribers once with the final
+    /// value.
+    #[test]
+    fn scheduler_defers_remote_signal_writes_until_drained() {
+        let scheduler = QueueScheduler(Rc::new(RefCell::new(Vec::new())));
+        let harness = Headless::with_options(rsconnect::RemoteOptions {
+            scheduler: Some(Box::new(scheduler.clone())),
+        });
+
+        let sig = rsconnect::signal(0);
+        // The remote signal's creation-time first pass schedules an update
+        // too; drain it so the assertions below count only the writes under
+        // test. Nobody has subscribed yet, so that update changes nothing.
+        scheduler.drain();
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen2 = Rc::clone(&seen);
+        harness.spawn_effect(move || seen2.borrow_mut().push(sig.get()));
+        harness.settle();
+        assert_eq!(*seen.borrow(), vec![0], "the effect's first pass runs");
+
+        sig.set(1);
+        sig.set(2);
+        assert_eq!(scheduler.len(), 2, "each write is handed to the scheduler");
+        harness.settle();
+        assert_eq!(
+            *seen.borrow(),
+            vec![0],
+            "subscribers see nothing before the queue drains"
+        );
+
+        scheduler.drain();
+        harness.settle();
+        assert_eq!(
+            *seen.borrow(),
+            vec![0, 2],
+            "the drained writes re-run the effect once with the final value"
+        );
+    }
+
+    /// The end-of-action flush goes through the scheduler too: `run_action`
+    /// stages writes and hands the scheduler one per changed node at the
+    /// action's end, and the drain re-runs subscribers once with the final
+    /// state.
+    #[test]
+    fn scheduler_receives_action_flush_at_end() {
+        let scheduler = QueueScheduler(Rc::new(RefCell::new(Vec::new())));
+        let harness = Headless::with_options(rsconnect::RemoteOptions {
+            scheduler: Some(Box::new(scheduler.clone())),
+        });
+
+        let a = rsconnect::signal(0);
+        let b = rsconnect::signal(0);
+        // Drain the two creation-time updates first: the assertions below
+        // count only the writes under test.
+        scheduler.drain();
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen2 = Rc::clone(&seen);
+        harness.spawn_effect(move || seen2.borrow_mut().push((a.get(), b.get())));
+        harness.settle();
+        assert_eq!(*seen.borrow(), vec![(0, 0)]);
+
+        rsconnect::run_action(|| {
+            a.set(1);
+            a.set(2);
+            b.set(3);
+        });
+        assert_eq!(
+            scheduler.len(),
+            2,
+            "the flush hands one write per changed node to the scheduler"
+        );
+        harness.settle();
+        assert_eq!(
+            *seen.borrow(),
+            vec![(0, 0)],
+            "subscribers see nothing before the queue drains"
+        );
+
+        scheduler.drain();
+        harness.settle();
+        assert_eq!(
+            *seen.borrow(),
+            vec![(0, 0), (2, 3)],
+            "the drained flush re-runs the effect once with the final state"
+        );
     }
 }

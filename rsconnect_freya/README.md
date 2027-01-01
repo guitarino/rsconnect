@@ -70,6 +70,8 @@ rsconnect::add_remote(FREYA_REMOTE);
 
 Every signal or computed created after the registration gets a mirrored remote signal. State you create before registering has none: reads work as ordinary rsconnect reads, but nothing subscribes. `rsconnect::remove_remote(FREYA_REMOTE)` tears down every mirrored remote signal created while the remote was registered. Re-adding it resumes mirroring for state you create afterwards.
 
+To customize when the remote's effects run, register with `rsconnect::add_remote_with_options` and a scheduler (see [Scheduling a remote's effects](https://github.com/guitarino/rsconnect/tree/main/README.md#scheduling-a-remotes-effects) in the workspace README). The binding then hands every write to a remote signal to your `RemoteScheduler` instead of applying it immediately. This includes the writes flushed at the end of an action in `rsconnect::run_action`.
+
 The mirrored remote signals live in thread-local storage, like rsconnect's graph and Freya's runtime. Each thread registers the remote and creates its own state, and handles never cross threads.
 
 ## Subscription

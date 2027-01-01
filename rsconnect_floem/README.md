@@ -72,6 +72,8 @@ rsconnect::add_remote(FLOEM_REMOTE);
 
 Every signal or computed created after the registration gets a mirrored remote signal. State you create before registering has none: reads work as ordinary rsconnect reads, but nothing subscribes. `rsconnect::remove_remote(FLOEM_REMOTE)` tears down every mirrored remote signal created while the remote was registered. State that existed at removal stays silent even after you re-add the remote; state you create afterwards mirrors like normal.
 
+To customize when the remote's effects run, register with `rsconnect::add_remote_with_options` and a scheduler (see [Scheduling a remote's effects](https://github.com/guitarino/rsconnect/tree/main/README.md#scheduling-a-remotes-effects) in the workspace README). The binding then hands every write to a remote signal to your `RemoteScheduler` instead of applying it immediately. This includes the writes flushed at the end of an action in `rsconnect::run_action`.
+
 The mirrored remote signals live in thread-local storage, like rsconnect's graph and Floem's runtime. Each thread registers the remote and creates its own state, and handles never cross threads.
 
 ## Subscription
@@ -80,7 +82,7 @@ Tracked reads forward through the remote: field getters like `*counter.get_count
 
 A write notifies right away. The binding writes the node's mirrored remote signal inside rsconnect's propagation, and Floem notifies whatever subscribed: views update and effects re-run at the end of the current callback or batch, or immediately when no callback is running. Repeated writes between two runs coalesce into a single re-run, so two writes in a row deliver the final value once.
 
-`rsconnect::run_action` batches both sides: writes to mirrored remote signals wait until the outermost action completes, and subscribers flush once with the final state.
+`rsconnect::run_action` batches both sides: the action runs inside one Floem batch, so every write it causes reaches subscribers as a single update with the final state.
 
 ```rust
 // With a mutable handle to the counter from the example above:

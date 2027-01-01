@@ -730,6 +730,37 @@ run_action(|| {
 
 Reads that track dependencies (`get`, `read`, `with`, `track`) reach the remote's `read_signal` hook, which is where the other library subscribes its current effect. Untracked reads (`peek`, `get_untracked`, `with_untracked`) stay inside rsconnect, so they opt out of the coupling the same way `rsconnect::untrack` does on this side. `run_action` chains through every registered remote, so both libraries defer notifications and flush once with a consistent state. `untrack` chains the same way, for tracking.
 
+### Scheduling a remote's effects
+
+A remote copies your state into another reactive library as remote signals. By default the remote writes them the moment your state changes, so that library's effects run right away (some libraries defer effect runs to their next update). For each remote you can decide when those effects run instead: register with `add_remote_with_options` and a scheduler, and the remote waits for the scheduler to write its remote signals.
+
+A 3D application is the common case. It notifies the UI about objects in the scene. Updating the UI mid-frame is unacceptable for performance, so you can schedule those updates for the end of the frame by providing the scheduler when adding the remote.
+
+```rust
+use rsconnect::{RemoteOptions, RemoteScheduler, add_remote_with_options};
+
+struct EndOfFrameScheduler;
+
+impl RemoteScheduler for EndOfFrameScheduler {
+    fn schedule(&self, fun: Box<dyn Fn()>) {
+        // Run `fun` at the end of the current frame, however your
+        // application queues work.
+        queue_for_end_of_frame(fun);
+    }
+}
+
+add_remote_with_options(
+    UI_REMOTE,
+    RemoteOptions {
+        scheduler: Some(Box::new(EndOfFrameScheduler)),
+    },
+);
+```
+
+Scheduled updates run on the thread that registered the remote, and each runs exactly once. A scheduler may run several inside one GUI batch; effects then re-run once with the latest state. `add_remote` registers without a scheduler, and every write is applied immediately.
+
+If you update one signal several times before draining the queue, each queued write runs its effects separately, so the same effects may re-run multiple times with the same final state. Wrap the drain in `rsconnect::run_action` to batch those writes; each effect then runs once.
+
 ### Implementing your own remote
 
 `rsconnect::Remote` describes your bridge: one field per hook, every one of them a function pointer. Your library owns the per-node state, and each hook is where you build it or clean it up. Build the descriptor at runtime, or export it as a `const`. The second is convenient, because registration then takes one named value. This bridge keeps its remote signals in a thread-local map keyed by node key, which suits a graph that lives on one thread:
@@ -1120,6 +1151,18 @@ A descriptor for your remote: one field per hook, no fields holding data. The re
 - `untrack: fn(&dyn Fn())`: run the rest of the chain with dependency tracking suspended in both systems.
 - `run_action: fn(&dyn Fn())`: run the rest of the chain as a transaction; both sides defer notifications and flush once.
 - `on_remote_cleanup: fn()`: drop every remote signal the remote still holds.
+
+#### `add_remote_with_options(remote: Remote, options: RemoteOptions)`
+
+Register a remote like `add_remote`, but with a `RemoteOptions` value attached. Its one field is an optional scheduler that decides when the remote's effects run (see [Scheduling a remote's effects](#scheduling-a-remotes-effects)).
+
+#### `RemoteOptions`, `RemoteScheduler`
+
+`RemoteOptions { scheduler: Option<Box<dyn RemoteScheduler>> }`, derives `Default`. Without a scheduler (`None`, what `add_remote` registers), the remote writes its remote signals immediately. With one provided, each write goes to `RemoteScheduler::schedule(&self, fun: Box<dyn Fn()>)`, and the scheduler runs it on the registering thread at a time it chooses. Implementations must run every closure exactly once and must not add or remove remotes from inside `schedule` or a scheduled closure.
+
+#### `with_remote_options(remote: &Remote, fun) -> R`
+
+Run `fun` with the options `remote` was registered with, or `None` when it is not registered on this thread. Remote hooks use it to reach their scheduler.
 
 ## Further Reading
 
