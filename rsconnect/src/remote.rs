@@ -48,8 +48,45 @@ pub struct Remote {
     pub on_remote_cleanup: fn(),
 }
 
+/// Decides when a remote's effects run.
+///
+/// A remote copies rsconnect state into another reactive system as remote
+/// signals. By default the remote writes them the moment your state changes,
+/// so that system's effects run right away. With a scheduler attached (see
+/// [`RemoteOptions`]), the remote waits for the scheduler to write them: each
+/// write goes to [`RemoteScheduler::schedule`], and the scheduler picks the
+/// moment: the end of a frame, a drained queue, or inline. For example, a 3D
+/// app shouldn't notify the UI about scene objects mid-frame due to
+/// performance issues. You can use a [`RemoteScheduler`] to schedule those
+/// updates for the end of the frame.
+///
+/// Implementations must:
+///
+/// - Run every scheduled closure exactly once, on the thread that registered
+///   the remote. Remote signals and the handles they capture live in
+///   thread-local storage and are neither `Send` nor `Sync`.
+/// - Not call [`add_remote`] or [`remove_remote`] from inside `schedule` or
+///   from a scheduled closure: the lookup that produced the scheduler holds
+///   the registry, so re-registering mid-call would panic. Creating and
+///   disposing rsconnect state from a scheduled closure is fine.
+pub trait RemoteScheduler {
+    /// Hand `fun` to the scheduler, to run on the current thread at a time
+    /// the scheduler chooses.
+    fn schedule(&self, fun: Box<dyn Fn()>);
+}
+
+/// Per-registration options for a remote, passed to [`add_remote_with_options`].
+#[derive(Default)]
+pub struct RemoteOptions {
+    /// When set, the remote writes its remote signals through this scheduler
+    /// instead of immediately, so you customize when the remote's effects run.
+    /// `None`, the default and what [`add_remote`] registers, writes them as
+    /// soon as your state changes.
+    pub scheduler: Option<Box<dyn RemoteScheduler>>,
+}
+
 thread_local! {
-    pub(crate) static REMOTE_REGISTRY: RefCell<Vec<Remote>> = const { RefCell::new(Vec::new()) };
+    pub(crate) static REMOTE_REGISTRY: RefCell<Vec<(Remote, RemoteOptions)>> = const { RefCell::new(Vec::new()) };
 }
 
 thread_local! {
@@ -85,7 +122,35 @@ pub(crate) fn track_node(key: NodeKey) {
 /// Register a remote: from now on, every signal creation, read, disposal,
 /// `untrack`, and `run_action` is forwarded to it.
 pub fn add_remote(remote: Remote) {
-    REMOTE_REGISTRY.with_borrow_mut(|registry| registry.push(remote));
+    add_remote_with_options(remote, RemoteOptions { scheduler: None });
+}
+
+/// Register a remote with options: like [`add_remote`], but the registration
+/// also carries a [`RemoteOptions`] value, such as a scheduler that decides
+/// when the remote's effects run. Remote hooks read it back with
+/// [`with_remote_options`].
+pub fn add_remote_with_options(remote: Remote, options: RemoteOptions) {
+    REMOTE_REGISTRY.with_borrow_mut(|registry| registry.push((remote, options)));
+}
+
+/// Run `fun` with the options `remote` was registered with, or `None` when it
+/// is not registered on this thread. Remote hooks use this to reach the
+/// scheduler their registration carried.
+///
+/// `fun` runs while the registry is borrowed: it must not add or remove
+/// remotes (see [`RemoteScheduler`]).
+pub fn with_remote_options<R, F: FnOnce(Option<&RemoteOptions>) -> R>(
+    remote: &Remote,
+    fun: F,
+) -> R {
+    REMOTE_REGISTRY.with_borrow(|registry| {
+        (fun)(
+            registry
+                .iter()
+                .find(|(x, _)| std::ptr::fn_addr_eq(x.read_signal, remote.read_signal))
+                .map(|item| &item.1),
+        )
+    })
 }
 
 /// Unregister a remote. Identified by its `read_signal` function pointer;
@@ -99,10 +164,10 @@ pub fn remove_remote(remote: Remote) {
     let removed = REMOTE_REGISTRY.with_borrow_mut(|registry| {
         registry
             .iter()
-            .position(|x| std::ptr::fn_addr_eq(x.read_signal, remote.read_signal))
+            .position(|(x, _)| std::ptr::fn_addr_eq(x.read_signal, remote.read_signal))
             .map(|i| registry.remove(i))
     });
-    if let Some(remote) = removed {
+    if let Some((remote, _)) = removed {
         (remote.on_remote_cleanup)();
     }
 }
@@ -127,7 +192,7 @@ pub(crate) fn register_remote_cleanup(key: NodeKey) {
             registry
                 .borrow()
                 .iter()
-                .for_each(|remote| (remote.remove_signal)(key));
+                .for_each(|(remote, _)| (remote.remove_signal)(key));
         });
     });
 }
@@ -136,13 +201,15 @@ pub(crate) fn create_signal(key: NodeKey) {
     REMOTE_REGISTRY.with_borrow(|registry| {
         registry
             .iter()
-            .for_each(|remote| (remote.create_signal)(key));
+            .for_each(|(remote, _)| (remote.create_signal)(key));
     });
 }
 
 pub(crate) fn read_signal(key: NodeKey) {
     REMOTE_REGISTRY.with_borrow(|registry| {
-        registry.iter().for_each(|remote| (remote.read_signal)(key));
+        registry
+            .iter()
+            .for_each(|(remote, _)| (remote.read_signal)(key));
     });
 }
 
@@ -188,7 +255,7 @@ where
             }
         };
         let hooks: Vec<Hook> = REMOTE_REGISTRY
-            .with_borrow(|registry| registry.iter().map(|remote| pick(remote)).collect());
+            .with_borrow(|registry| registry.iter().map(|(remote, _)| pick(remote)).collect());
         chain_hooks(&hooks, Some(Box::new(&run)));
     }
     state

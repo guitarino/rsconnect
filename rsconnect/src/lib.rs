@@ -88,7 +88,10 @@ pub use reactive_borrow::{AsBorrow, ReactiveBorrowGuard, ReactiveUnsafeInner};
 pub use reactive_setup::ReactiveSetup;
 pub use reactive_source::ReactiveSource;
 pub use readable::Readable;
-pub use remote::{Remote, add_remote, remove_remote};
+pub use remote::{
+    Remote, RemoteOptions, RemoteScheduler, add_remote, add_remote_with_options, remove_remote,
+    with_remote_options,
+};
 pub use scope::{Scope, cleanup, current_scope, root_scope, scope, scope_with, scoped};
 pub use signal::{
     Signal, SignalReadGuard, SignalUnsafeWriteGuard, SignalWriteGuard, read_signal_by_key, signal,
