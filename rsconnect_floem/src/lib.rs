@@ -69,9 +69,9 @@
 //! values. Views update and effects re-run at the end of the current callback
 //! or batch, or immediately when no callback is running, so repeated writes
 //! between two runs coalesce into a single re-run with the final value.
-//! `rsconnect::run_action` defers mirror writes until the outermost action
-//! completes, then flushes them in one Floem batch, so subscribers run once
-//! with the final state.
+//! `rsconnect::run_action` wraps the action in one Floem batch: every write
+//! it causes lands as a single update, so subscribers run once with the final
+//! state.
 //!
 //! Tracked reads forward through the remote, so they subscribe. Untracked reads
 //! (`peek`, `get_untracked`, and reads inside [`rsconnect::untrack`]) opt out.
@@ -104,8 +104,6 @@ pub use setup::{use_reactive_provider, use_reactive_state};
 struct Mirror {
     /// Subscribers attach here through tracked reads.
     read: ReadSignal<()>,
-    /// The mirror effect and the flush write here.
-    write: WriteSignal<()>,
     /// The mirror effect's node key, registered in [`MIRROR_EFFECTS`] so
     /// `read_signal` can tell the mirror's own reads apart from a user
     /// rsconnect effect's.
@@ -128,13 +126,6 @@ thread_local! {
 
     /// Keys of the mirror effects this remote owns.
     static MIRROR_EFFECTS: RefCell<HashSet<NodeKey>> = RefCell::new(HashSet::new());
-
-    /// Depth of active `run_action` hooks. Mirror writes are staged into
-    /// [`PENDING_WRITES`] instead of applied while this is nonzero.
-    static BATCH_DEPTH: Cell<usize> = const { Cell::new(0) };
-
-    /// Nodes whose mirror write is deferred until the outermost action ends.
-    static PENDING_WRITES: RefCell<HashSet<NodeKey>> = RefCell::new(HashSet::new());
 }
 
 /// Marks the window in which a mirror effect performs its internal read of
@@ -201,16 +192,10 @@ fn create_signal(key: NodeKey) {
                 // changes.
                 rsconnect::read_signal_by_key(key);
             }
-            // While an action batches, stage the write instead of applying
-            // it. The outermost action flushes everything once, with the
-            // final state.
-            if BATCH_DEPTH.try_with(|depth| depth.get()).unwrap_or(0) > 0 {
-                let _ = PENDING_WRITES.try_with(|pending| {
-                    pending.borrow_mut().insert(key);
-                });
-            } else {
-                write_remote_signal(write);
-            }
+            // The value readers need comes from rsconnect itself, so the
+            // write carries change only. Under `run_action` this happens
+            // inside the action's Floem batch, and the writes coalesce there.
+            write_remote_signal(write);
         })
     });
     // Register the effect key before anything can read through it: the gate
@@ -224,7 +209,6 @@ fn create_signal(key: NodeKey) {
     let _ = MIRRORS.try_with(|mirrors| {
         mirrors.borrow_mut().entry(key).or_insert(Mirror {
             read,
-            write,
             effect_key: mirror_effect.key(),
             floem_scope,
             rsconnect_scope,
@@ -271,9 +255,6 @@ fn read_signal(key: NodeKey) {
 }
 
 fn remove_signal(key: NodeKey) {
-    let _ = PENDING_WRITES.try_with(|pending| {
-        pending.borrow_mut().remove(&key);
-    });
     // Take the entry out before disposing: disposal re-enters these hooks.
     let mirror = MIRRORS
         .try_with(|mirrors| mirrors.borrow_mut().remove(&key))
@@ -294,7 +275,6 @@ fn remove_signal(key: NodeKey) {
 }
 
 fn on_remote_cleanup() {
-    let _ = PENDING_WRITES.try_with(|pending| pending.borrow_mut().clear());
     let _ = MIRROR_EFFECTS.try_with(|effects| effects.borrow_mut().clear());
     // Take every mirror out first and dispose outside the borrow: disposal
     // re-enters the map, and rsconnect won't call back into this remote
@@ -314,23 +294,6 @@ fn on_remote_cleanup() {
     }
 }
 
-/// Apply every mirror write deferred by `run_action` once, with the final
-/// rsconnect state, so subscribers run exactly once per action.
-fn flush_pending() {
-    let keys: Vec<NodeKey> = PENDING_WRITES.with(|pending| pending.borrow_mut().drain().collect());
-    // One Floem batch for every staged write: each write queues its
-    // subscribers, and the affected effects run once at the end of the batch
-    // with the final state. A mirror disposed mid-action is missing from the
-    // map; skip it.
-    Effect::batch(|| {
-        for key in keys {
-            if let Some(mirror) = MIRRORS.with(|mirrors| mirrors.borrow().get(&key).copied()) {
-                write_remote_signal(mirror.write);
-            }
-        }
-    });
-}
-
 fn untrack(f: &dyn Fn()) {
     // Floem suspends tracking by clearing the current effect for the
     // duration of the call, so every read inside subscribes nothing: rsconnect
@@ -341,21 +304,23 @@ fn untrack(f: &dyn Fn()) {
 }
 
 fn run_action(f: &dyn Fn()) {
-    let depth = BATCH_DEPTH.with(|depth| {
-        let next = depth.get() + 1;
-        depth.set(next);
-        next
+    // Floem's batch holds writes: the effects a write queues run once, with
+    // every write applied, when the outermost batch ends. rsconnect flushes
+    // the mirror effects at the action's end, inside this batch, so all of
+    // the action's writes coalesce into one subscriber pass with no
+    // bookkeeping of our own.
+    //
+    // The panic is caught inside the batch on purpose: floem runs nothing
+    // when a panic unwinds out of a batch, deferring its queue to the next
+    // flush, but a batch whose closure returns normally flushes even when
+    // something inside panicked and was caught. Catching here keeps the
+    // guarantee that changes committed before a panic still reach
+    // subscribers; the payload is re-raised once the batch has flushed.
+    let outcome: RefCell<Option<Result<(), Box<dyn std::any::Any + Send>>>> = RefCell::new(None);
+    Effect::batch(|| {
+        *outcome.borrow_mut() = Some(catch_unwind(AssertUnwindSafe(f)));
     });
-
-    // A panic must not strand the batch depth, which would defer every later
-    // mirror write forever, or drop pending notifications. Catch, restore
-    // the depth, flush whatever changed, then re-raise.
-    let outcome = catch_unwind(AssertUnwindSafe(f));
-    BATCH_DEPTH.with(|depth| depth.set(depth.get() - 1));
-    if depth == 1 {
-        flush_pending();
-    }
-    if let Err(payload) = outcome {
+    if let Some(Err(payload)) = outcome.into_inner() {
         resume_unwind(payload);
     }
 }
@@ -406,7 +371,7 @@ mod tests {
     use floem_reactive::{Effect, RwSignal, SignalGet, SignalUpdate};
     use rsconnect_macros::{reactive, reactive_derived};
 
-    use super::{BATCH_DEPTH, FLOEM_REMOTE, MIRRORS, NodeKey, PENDING_WRITES, flush_pending};
+    use super::{FLOEM_REMOTE, MIRRORS, NodeKey};
 
     #[reactive(counter)]
     struct Counter {
@@ -471,14 +436,6 @@ mod tests {
         }
     }
 
-    fn batch_depth() -> usize {
-        BATCH_DEPTH.with(|depth| depth.get())
-    }
-
-    fn pending_len() -> usize {
-        PENDING_WRITES.with(|pending| pending.borrow().len())
-    }
-
     fn mirror_count() -> usize {
         MIRRORS.with(|mirrors| mirrors.borrow().len())
     }
@@ -536,16 +493,15 @@ mod tests {
             counter.change_count(|count| *count += 1);
         });
 
+        // The action's batch end ran the queue once, with the final value.
         assert_eq!(*seen.borrow(), vec![0, 2]);
-        assert_eq!(batch_depth(), 0);
-        assert_eq!(pending_len(), 0);
     }
 
     #[test]
     fn nested_run_action_defers_until_outermost() {
         let _harness = Harness::new();
-        // Raw signal: the nested-hook assertions need a `Copy` handle so both
-        // action closures can touch the node without borrow conflicts.
+        // Raw signal: both action closures need a `Copy` handle to touch the
+        // node.
         let sig = rsconnect::signal(0);
         let seen = Rc::new(RefCell::new(Vec::new()));
         Effect::new({
@@ -554,22 +510,17 @@ mod tests {
         });
 
         (FLOEM_REMOTE.run_action)(&|| {
-            assert_eq!(batch_depth(), 1);
             (FLOEM_REMOTE.run_action)(&|| {
                 sig.set(7);
-                assert_eq!(batch_depth(), 2);
-                // Staged, not applied: the mirror write waits for the action.
-                assert_eq!(pending_len(), 1);
+                // Queued, not applied: the batch has not ended.
                 assert_eq!(*seen.borrow(), vec![0]);
             });
-            // The inner action ended, but the flush belongs to the outer one.
-            assert_eq!(batch_depth(), 1);
-            assert_eq!(pending_len(), 1);
+            // The inner action ended, but its batch nested inside the outer
+            // one, so the queue still waits.
             assert_eq!(*seen.borrow(), vec![0]);
         });
 
-        assert_eq!(batch_depth(), 0);
-        assert_eq!(pending_len(), 0);
+        // The outermost batch end runs the queue once, with the final value.
         assert_eq!(*seen.borrow(), vec![0, 7]);
     }
 
@@ -651,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn run_action_panic_restores_depth_flushes_and_reraises() {
+    fn run_action_panic_delivers_committed_changes_and_reraises() {
         let _harness = Harness::new();
         let mut counter = counter::Reactive::new(Counter { count: 0 });
         let seen = Rc::new(RefCell::new(Vec::new()));
@@ -671,9 +622,9 @@ mod tests {
             matches!(&outcome, Err(payload) if payload.downcast_ref::<&str>() == Some(&"boom"))
         );
 
-        // Depth restored and the staged write flushed despite the panic...
-        assert_eq!(batch_depth(), 0);
-        assert_eq!(pending_len(), 0);
+        // The committed write still reached subscribers: the panic was caught
+        // inside the batch, so the batch flushed as usual before the payload
+        // was re-raised.
         assert_eq!(*seen.borrow(), vec![0, 3]);
 
         // ...and later writes apply immediately again.
@@ -705,13 +656,13 @@ mod tests {
             }));
             assert!(outcome.is_err());
 
-            // The inner panic did not flush: the write is still staged at
-            // depth 1, waiting for the outer action.
-            assert_eq!(batch_depth(), 1);
-            assert_eq!(pending_len(), 1);
+            // The inner batch ended, but its queue waits for the outermost
+            // batch: nothing applied yet.
             assert_eq!(*seen.borrow(), vec![0]);
         });
 
+        // The outermost batch end delivered the write the inner panic left
+        // behind.
         assert_eq!(*seen.borrow(), vec![0, 3]);
     }
 
@@ -784,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn dispose_inside_action_is_safe_and_flush_skips_missing() {
+    fn dispose_inside_action_is_safe() {
         let _harness = Harness::new();
         let mut counter = counter::Reactive::new(Counter { count: 0 });
         let mut pair = pair::Reactive::new(Pair { a: 0, b: 0 });
@@ -799,16 +750,17 @@ mod tests {
         });
 
         rsconnect::run_action(move || {
-            // Staged for a mirror that is about to die...
+            // counter's mirror effect waits behind the action's end...
             counter.change_count(|count| *count = 5);
-            // ...and disposed mid-action: no effect holds `counter`, so this
-            // drops the last handle and runs the removal hook.
+            // ...and disposal mid-action removes it before it ever runs: no
+            // write to a dead signal, and Floem disposes the mirror's
+            // subscribers with it.
             drop(counter);
             pair.change_b(|b| *b = 9);
         });
 
-        // The dead mirror is gone, its staged write dropped with it, and the
-        // flush skipped the missing key without panicking.
+        // The dead mirror is gone; the surviving write delivered once, with
+        // the final state.
         assert_eq!(mirror_count(), 2);
         assert_eq!(*seen.borrow(), vec![0, 9]);
     }
@@ -866,33 +818,6 @@ mod tests {
         // scope's disposal runs the removal hook.
         sig_scope.dispose();
         assert_eq!(mirror_count(), 0);
-    }
-
-    #[test]
-    fn flush_tolerates_dead_keys() {
-        let _harness = Harness::new();
-        // Raw signals: staging a write for a disposed node needs its key.
-        let (sig, sig_scope) = rsconnect::scope_with(|| rsconnect::signal(0));
-        let dead_key = sig.key();
-        sig_scope.dispose();
-        assert_eq!(mirror_count(), 0);
-
-        let (live, _live_scope) = rsconnect::scope_with(|| rsconnect::signal(10));
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        Effect::new({
-            let log = seen.clone();
-            move |_| log.borrow_mut().push(live.get())
-        });
-
-        // Stage a write for the dead key as if disposal had raced the flush.
-        PENDING_WRITES.with(|pending| {
-            pending.borrow_mut().insert(dead_key);
-            pending.borrow_mut().insert(live.key());
-        });
-        flush_pending();
-
-        // The dead key was skipped; the live mirror flushed once.
-        assert_eq!(*seen.borrow(), vec![10, 10]);
     }
 
     #[test]
@@ -1249,10 +1174,9 @@ mod tests {
         );
     }
 
-    /// The end-of-action flush goes through the scheduler too: `run_action`
-    /// stages writes and hands the scheduler one per changed node at the
-    /// action's end, and the drain re-runs subscribers once with the final
-    /// state.
+    /// Writes made inside `run_action` reach the scheduler too: each changed
+    /// node's mirror write is handed to it when the action ends, and the drain
+    /// re-runs subscribers once with the final state.
     #[test]
     fn scheduler_receives_action_flush_at_end() {
         let scheduler = QueueScheduler(Rc::new(RefCell::new(Vec::new())));
@@ -1281,7 +1205,7 @@ mod tests {
         assert_eq!(
             scheduler.len(),
             2,
-            "the flush hands one write per changed node to the scheduler"
+            "each changed node's write reached the scheduler when the action ended"
         );
         assert_eq!(
             *seen.borrow(),

@@ -82,7 +82,7 @@ Tracked reads forward through the remote: field getters like `*counter.get_count
 
 A write notifies right away. The binding writes the node's mirrored remote signal inside rsconnect's propagation, and Floem notifies whatever subscribed: views update and effects re-run at the end of the current callback or batch, or immediately when no callback is running. Repeated writes between two runs coalesce into a single re-run, so two writes in a row deliver the final value once.
 
-`rsconnect::run_action` batches both sides: writes to mirrored remote signals wait until the outermost action completes, and subscribers flush once with the final state.
+`rsconnect::run_action` batches both sides: the action runs inside one Floem batch, so every write it causes reaches subscribers as a single update with the final state.
 
 ```rust
 // With a mutable handle to the counter from the example above:
