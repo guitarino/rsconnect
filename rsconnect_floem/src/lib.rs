@@ -1220,4 +1220,75 @@ mod tests {
             "the drained flush re-runs the effect once with the final state"
         );
     }
+
+    /// Draining outside a batch lets every queued write run its effects on
+    /// its own: a signal updated several times re-runs the same effect once
+    /// per write, and every run reads the final state.
+    #[test]
+    fn scheduler_unbatched_drain_reruns_effect_per_write() {
+        let scheduler = QueueScheduler(Rc::new(RefCell::new(Vec::new())));
+        let _harness = Harness::with_options(rsconnect::RemoteOptions {
+            scheduler: Some(Box::new(scheduler.clone())),
+        });
+
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+        // Drain the creation-time update so the log below counts only the
+        // writes under test.
+        Effect::batch(|| scheduler.drain());
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        Effect::new({
+            let counter = counter.clone();
+            let log = seen.clone();
+            move |_| log.borrow_mut().push(*counter.get_count())
+        });
+        assert_eq!(*seen.borrow(), vec![0]);
+
+        // Three updates to one signal, all queued before any of them runs.
+        counter.change_count(|count| *count = 1);
+        counter.change_count(|count| *count = 2);
+        counter.change_count(|count| *count = 3);
+        assert_eq!(scheduler.len(), 3, "each update queued one write");
+
+        // No batch around the drain: each write runs effects immediately.
+        scheduler.drain();
+        assert_eq!(
+            *seen.borrow(),
+            vec![0, 3, 3, 3],
+            "every queued write re-ran the effect; all three reads saw the final value"
+        );
+    }
+
+    /// Wrapping the drain in `run_action` batches the writes: a signal
+    /// updated several times re-runs each effect once with the final state.
+    #[test]
+    fn scheduler_run_action_wrapped_drain_reruns_effect_once() {
+        let scheduler = QueueScheduler(Rc::new(RefCell::new(Vec::new())));
+        let _harness = Harness::with_options(rsconnect::RemoteOptions {
+            scheduler: Some(Box::new(scheduler.clone())),
+        });
+
+        let mut counter = counter::Reactive::new(Counter { count: 0 });
+        Effect::batch(|| scheduler.drain());
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        Effect::new({
+            let counter = counter.clone();
+            let log = seen.clone();
+            move |_| log.borrow_mut().push(*counter.get_count())
+        });
+        assert_eq!(*seen.borrow(), vec![0]);
+
+        counter.change_count(|count| *count = 1);
+        counter.change_count(|count| *count = 2);
+        counter.change_count(|count| *count = 3);
+        assert_eq!(scheduler.len(), 3, "each update queued one write");
+
+        rsconnect::run_action(|| scheduler.drain());
+        assert_eq!(
+            *seen.borrow(),
+            vec![0, 3],
+            "the batched writes re-ran the effect once with the final value"
+        );
+    }
 }
