@@ -52,7 +52,8 @@ pub struct Remote {
 ///
 /// A remote copies rsconnect state into another reactive system as remote
 /// signals. By default the remote writes them the moment your state changes,
-/// so that system's effects run right away. With a scheduler attached (see
+/// so that system's effects run right away (some systems defer effect runs to
+/// their next update). With a scheduler attached (see
 /// [`RemoteOptions`]), the remote waits for the scheduler to write them: each
 /// write goes to [`RemoteScheduler::schedule`], and the scheduler picks the
 /// moment: the end of a frame, a drained queue, or inline. For example, a 3D

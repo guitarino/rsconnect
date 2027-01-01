@@ -732,7 +732,7 @@ Reads that track dependencies (`get`, `read`, `with`, `track`) reach the remote'
 
 ### Scheduling a remote's effects
 
-A remote copies your state into another reactive library as remote signals. By default the remote writes them the moment your state changes, so that library's effects run right away. For each remote you can decide when those effects run instead: register with `add_remote_with_options` and a scheduler, and the remote waits for the scheduler to write its remote signals.
+A remote copies your state into another reactive library as remote signals. By default the remote writes them the moment your state changes, so that library's effects run right away (some libraries defer effect runs to their next update). For each remote you can decide when those effects run instead: register with `add_remote_with_options` and a scheduler, and the remote waits for the scheduler to write its remote signals.
 
 A 3D application is the common case. It notifies the UI about objects in the scene. Updating the UI mid-frame is unacceptable for performance, so you can schedule those updates for the end of the frame by providing the scheduler when adding the remote.
 
